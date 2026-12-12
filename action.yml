@@ -1,0 +1,79 @@
+name: 'MigrationDoctor — Zero-Downtime ORM Migration Linter'
+description: 'Catch production-downtime ORM migration hazards (DropColumn, non-nullable AddColumn, RenameColumn, unindexed FKs) in Pull Requests.'
+author: 'wwwxiz'
+
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  path:
+    description: 'Path to the repository or migrations folder to audit'
+    required: false
+    default: '.'
+  since-ref:
+    description: 'Optional git ref (e.g. origin/main) to only audit newly added or modified migration files'
+    required: false
+    default: ''
+  strict:
+    description: 'Fail the workflow on warnings as well as errors (true/false)'
+    required: false
+    default: 'false'
+  write-summary:
+    description: 'Write the Markdown report to GitHub Actions Job Summary (true/false)'
+    required: false
+    default: 'true'
+  comment-pr:
+    description: 'Post or update a Markdown report comment on Pull Requests (requires pull-requests: write permission)'
+    required: false
+    default: 'false'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup .NET 10
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Run MigrationDoctor
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        ARGS=("check" "${{ inputs.path }}" "--format" "markdown")
+        if [ -n "${{ inputs.since-ref }}" ]; then
+          ARGS+=("--since-ref" "${{ inputs.since-ref }}")
+        fi
+        if [ "${{ inputs.strict }}" = "true" ]; then
+          ARGS+=("--strict")
+        fi
+
+        set +e
+        OUTPUT=$(dotnet run --project "${{ github.action_path }}/src/MigrationDoctor/MigrationDoctor.csproj" -c Release -- "${ARGS[@]}")
+        EXIT_CODE=$?
+        set -e
+
+        echo "$OUTPUT"
+        if [ "${{ inputs.write-summary }}" = "true" ] && [ -n "$GITHUB_STEP_SUMMARY" ]; then
+          echo "$OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        if [ "${{ inputs.comment-pr }}" = "true" ] && [ "${{ github.event_name }}" = "pull_request" ]; then
+          PR_NUMBER="${{ github.event.pull_request.number }}"
+          MARKER="<!-- migration-doctor-report -->"
+          BODY="${MARKER}"$'\n'"${OUTPUT}"
+
+          EXISTING_ID=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1)
+
+          if [ -n "$EXISTING_ID" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/${EXISTING_ID}" \
+              -f body="$BODY" >/dev/null
+          else
+            gh api -X POST "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+              -f body="$BODY" >/dev/null
+          fi
+        fi
+
+        exit $EXIT_CODE

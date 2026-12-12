@@ -1,0 +1,140 @@
+using MigrationDoctor.Models;
+using MigrationDoctor.Parsers;
+
+namespace MigrationDoctor.Services;
+
+/// <summary>
+/// Discovers candidate migration files in a directory or single file path,
+/// applies ignore rules &amp; optional git-diff filtering, and parses them via registered
+/// <see cref="IMigrationParser"/> adapters.
+/// </summary>
+public sealed class MigrationDiscovery
+{
+    private static readonly HashSet<string> DefaultIgnoredDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bin",
+        "obj",
+        ".git",
+        ".vs",
+        "node_modules",
+        "TestResults",
+        "artifacts"
+    };
+
+    private readonly IReadOnlyList<IMigrationParser> _parsers;
+
+    public MigrationDiscovery(IEnumerable<IMigrationParser>? parsers = null)
+    {
+        _parsers = parsers?.ToList() ?? [new EfCoreRoslynParser()];
+    }
+
+    public (string RootDirectory, IReadOnlyList<MigrationDocument> Documents) DiscoverAndParse(
+        string targetPath,
+        MigrationDoctorConfig? config = null,
+        string? sinceGitRef = null)
+    {
+        var fullTarget = Path.GetFullPath(targetPath);
+
+        // Support auditing a single migration file directly as well as a directory.
+        if (File.Exists(fullTarget))
+        {
+            var parentDir = Path.GetDirectoryName(fullTarget) ?? fullTarget;
+            var singleDoc = TryParseFile(parentDir, fullTarget);
+            return (parentDir, singleDoc is not null ? [singleDoc] : []);
+        }
+
+        if (!Directory.Exists(fullTarget))
+        {
+            throw new DirectoryNotFoundException($"Target path does not exist: {fullTarget}");
+        }
+
+        var ignoredDirs = new HashSet<string>(DefaultIgnoredDirs, StringComparer.OrdinalIgnoreCase);
+        if (config is not null)
+        {
+            foreach (var ignored in config.IgnorePaths)
+            {
+                var cleaned = ignored.Trim().Trim('/', '\\');
+                if (!string.IsNullOrWhiteSpace(cleaned))
+                {
+                    ignoredDirs.Add(cleaned);
+                }
+            }
+        }
+
+        HashSet<string>? changedPaths = null;
+        if (!string.IsNullOrWhiteSpace(sinceGitRef))
+        {
+            changedPaths = GitDiffFilter.GetChangedFullPaths(fullTarget, sinceGitRef);
+        }
+
+        var candidateFiles = EnumerateCandidateFiles(fullTarget, ignoredDirs)
+            .Where(f => changedPaths is null || changedPaths.Contains(Path.GetFullPath(f)))
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var documents = new List<MigrationDocument>();
+        foreach (var file in candidateFiles)
+        {
+            var doc = TryParseFile(fullTarget, file);
+            if (doc is not null)
+            {
+                documents.Add(doc);
+            }
+        }
+
+        return (fullTarget, documents);
+    }
+
+    private MigrationDocument? TryParseFile(string rootDir, string filePath)
+    {
+        var ext = Path.GetExtension(filePath);
+        if (!_parsers.Any(p => p.SupportedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        var content = File.ReadAllText(filePath);
+        foreach (var parser in _parsers)
+        {
+            if (parser.CanParse(filePath, content))
+            {
+                var doc = parser.Parse(rootDir, filePath, content);
+                if (doc is not null)
+                {
+                    return doc;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static List<string> EnumerateCandidateFiles(string rootDir, HashSet<string> ignoredDirs)
+    {
+        var files = new List<string>();
+        var stack = new Stack<string>();
+        stack.Push(rootDir);
+
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+
+            foreach (var file in Directory.EnumerateFiles(current))
+            {
+                files.Add(file);
+            }
+
+            foreach (var subDir in Directory.EnumerateDirectories(current))
+            {
+                var dirName = Path.GetFileName(subDir);
+                var relPath = Path.GetRelativePath(rootDir, subDir).Replace('\\', '/');
+                if (!ignoredDirs.Contains(dirName) && !ignoredDirs.Contains(relPath))
+                {
+                    stack.Push(subDir);
+                }
+            }
+        }
+
+        return files;
+    }
+}

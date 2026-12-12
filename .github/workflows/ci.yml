@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore
+
+      - name: Build (Release)
+        run: dotnet build --no-restore -c Release
+
+      - name: Run xUnit tests
+        run: dotnet test --no-build -c Release --verbosity normal
+
+      - name: Pack .NET Global Tool
+        run: dotnet pack src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release
+
+      - name: Verify safe sample migration passes --strict
+        run: |
+          dotnet run --project src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release -- check ./samples/safe-migrations --format markdown --strict | tee -a "$GITHUB_STEP_SUMMARY"

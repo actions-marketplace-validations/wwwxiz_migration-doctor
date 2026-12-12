@@ -1,0 +1,338 @@
+using System.Text.RegularExpressions;
+using MigrationDoctor.Models;
+
+namespace MigrationDoctor.Rules;
+
+/// <summary>
+/// MD001: Dropping a column breaks rolling deployments while previous app instances still SELECT/INSERT it.
+/// </summary>
+public sealed class DestructiveColumnDropRule : IMigrationRule
+{
+    public string Code => "MD001";
+    public string Name => "Destructive Column Drop";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.DropColumn))
+        {
+            if (RuleSuppression.IsSuppressed(Code, op, document))
+            {
+                continue;
+            }
+
+            var target = FormatTableCol(op.Table, op.Column);
+            yield return new MigrationHazard(
+                Code: Code,
+                Title: $"Dropping column {target}",
+                Severity: HazardSeverity.Error,
+                FilePath: document.RelativePath,
+                LineNumber: op.LineNumber,
+                Message: $"Dropping {target} during a rolling deploy breaks running app pods that still reference the column.",
+                ExpandContractFix: "Phase 1: Remove code references / add [NotMapped] (or modelBuilder.Ignore) and deploy. Phase 2: Drop the column in a separate follow-up release (add `// migration-doctor-ignore: MD001` once Phase 1 is live).");
+        }
+    }
+
+    internal static string FormatTableCol(string? table, string? col)
+        => !string.IsNullOrWhiteSpace(table) && !string.IsNullOrWhiteSpace(col)
+            ? $"'{table}.{col}'"
+            : !string.IsNullOrWhiteSpace(col)
+                ? $"'{col}'"
+                : "column";
+}
+
+/// <summary>
+/// MD002: Dropping a table causes immediate data loss and crashes live queries during rolling deploys.
+/// </summary>
+public sealed class DestructiveTableDropRule : IMigrationRule
+{
+    public string Code => "MD002";
+    public string Name => "Destructive Table Drop";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.DropTable))
+        {
+            if (RuleSuppression.IsSuppressed(Code, op, document))
+            {
+                continue;
+            }
+
+            var table = string.IsNullOrWhiteSpace(op.Table) ? "table" : $"'{op.Table}'";
+            yield return new MigrationHazard(
+                Code: Code,
+                Title: $"Dropping table {table}",
+                Severity: HazardSeverity.Error,
+                FilePath: document.RelativePath,
+                LineNumber: op.LineNumber,
+                Message: $"Dropping {table} permanently destroys data and fails in-flight requests from previous app instances.",
+                ExpandContractFix: "Stop all reads/writes to the table in an earlier deployment, verify zero traffic & back up data, then drop with `// migration-doctor-ignore: MD002`.");
+        }
+    }
+}
+
+/// <summary>
+/// MD003: Adding a NOT NULL column without a default value fails on non-empty tables or acquires full table locks.
+/// </summary>
+public sealed class NonNullableAddColumnWithoutDefaultRule : IMigrationRule
+{
+    public string Code => "MD003";
+    public string Name => "Non-Nullable Column Without Default";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.AddColumn))
+        {
+            if (RuleSuppression.IsSuppressed(Code, op, document))
+            {
+                continue;
+            }
+
+            if (op.IsNullable == false && !op.HasDefaultValue)
+            {
+                var target = DestructiveColumnDropRule.FormatTableCol(op.Table, op.Column);
+                yield return new MigrationHazard(
+                    Code: Code,
+                    Title: $"Non-nullable AddColumn {target} without default",
+                    Severity: HazardSeverity.Error,
+                    FilePath: document.RelativePath,
+                    LineNumber: op.LineNumber,
+                    Message: $"Adding non-nullable column {target} with no defaultValue/defaultValueSql will fail immediately if the table already contains rows.",
+                    ExpandContractFix: "Expand: Add the column with `nullable: true` (or provide a constant `defaultValue`). Migrate: Backfill existing rows in batches. Contract: Enforce NOT NULL in a later migration.");
+            }
+        }
+    }
+}
+
+/// <summary>
+/// MD004: Renaming a column or table in-place breaks zero-downtime rolling deployments.
+/// </summary>
+public sealed class UnsafeRenameRule : IMigrationRule
+{
+    public string Code => "MD004";
+    public string Name => "Unsafe Column or Table Rename";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        foreach (var op in document.Operations.Where(o => o.Kind is OperationKind.RenameColumn or OperationKind.RenameTable))
+        {
+            if (RuleSuppression.IsSuppressed(Code, op, document))
+            {
+                continue;
+            }
+
+            if (op.Kind == OperationKind.RenameColumn)
+            {
+                var from = DestructiveColumnDropRule.FormatTableCol(op.Table, op.Column);
+                var to = string.IsNullOrWhiteSpace(op.NewName) ? "new name" : $"'{op.NewName}'";
+                yield return new MigrationHazard(
+                    Code: Code,
+                    Title: $"In-place column rename {from} -> {to}",
+                    Severity: HazardSeverity.Error,
+                    FilePath: document.RelativePath,
+                    LineNumber: op.LineNumber,
+                    Message: $"Renaming {from} to {to} immediately breaks running app pods querying the old column name.",
+                    ExpandContractFix: "Use Expand-Contract: 1) Add new nullable column, 2) Dual-write & backfill, 3) Switch reads to new column, 4) Drop old column in a later deploy.");
+            }
+            else
+            {
+                var from = string.IsNullOrWhiteSpace(op.Table) ? "table" : $"'{op.Table}'";
+                var to = string.IsNullOrWhiteSpace(op.NewName) ? "new name" : $"'{op.NewName}'";
+                yield return new MigrationHazard(
+                    Code: Code,
+                    Title: $"In-place table rename {from} -> {to}",
+                    Severity: HazardSeverity.Error,
+                    FilePath: document.RelativePath,
+                    LineNumber: op.LineNumber,
+                    Message: $"Renaming table {from} to {to} breaks in-flight queries from previous app instances.",
+                    ExpandContractFix: "Create the new table (or compatibility view), dual-write & backfill data, switch reads, and drop the old table in a later release.");
+            }
+        }
+    }
+}
+
+/// <summary>
+/// MD005: AlterColumn can acquire exclusive table-rewrite locks or fail on incompatible existing data.
+/// </summary>
+public sealed class LockingAlterColumnRule : IMigrationRule
+{
+    public string Code => "MD005";
+    public string Name => "Potentially Locking Column Alteration";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.AlterColumn))
+        {
+            if (RuleSuppression.IsSuppressed(Code, op, document))
+            {
+                continue;
+            }
+
+            var target = DestructiveColumnDropRule.FormatTableCol(op.Table, op.Column);
+            var extra = op.IsNullable == false && !op.HasDefaultValue
+                ? " Tightening to NOT NULL scans the full table and fails if any NULL row remains."
+                : " Changing column type/precision can trigger an exclusive table rewrite lock on large tables.";
+
+            yield return new MigrationHazard(
+                Code: Code,
+                Title: $"AlterColumn on {target}",
+                Severity: HazardSeverity.Warning,
+                FilePath: document.RelativePath,
+                LineNumber: op.LineNumber,
+                Message: $"Altering {target} in-place may block concurrent reads/writes.{extra}",
+                ExpandContractFix: "Verify existing row sizes/nulls first; for large high-traffic tables, prefer adding a new column, backfilling in batches, and swapping.");
+        }
+    }
+}
+
+/// <summary>
+/// MD006: Inspects raw SQL statements for destructive DDL/DML or locking index creation.
+/// </summary>
+public sealed partial class DangerousRawSqlRule : IMigrationRule
+{
+    public string Code => "MD006";
+    public string Name => "Dangerous Raw SQL";
+
+    [GeneratedRegex(@"\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE\s+TABLE|TRUNCATE)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex DestructiveDdlRegex();
+
+    [GeneratedRegex(@"\b(DELETE\s+FROM|UPDATE)\s+[A-Za-z0-9_\[\]""\.]+(?![\s\S]*\bWHERE\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex UnfilteredWriteRegex();
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.RawSql && !string.IsNullOrWhiteSpace(o.RawSql)))
+        {
+            if (RuleSuppression.IsSuppressed(Code, op, document))
+            {
+                continue;
+            }
+
+            var sql = op.RawSql!;
+            var ddlMatch = DestructiveDdlRegex().Match(sql);
+            if (ddlMatch.Success)
+            {
+                yield return new MigrationHazard(
+                    Code: Code,
+                    Title: $"Destructive raw SQL ({ddlMatch.Value.ToUpperInvariant()})",
+                    Severity: HazardSeverity.Error,
+                    FilePath: document.RelativePath,
+                    LineNumber: op.LineNumber,
+                    Message: $"Raw SQL executes `{ddlMatch.Value.ToUpperInvariant()}`, which can destroy data or break live queries during rolling deploys.",
+                    ExpandContractFix: "Decommission code references in an earlier release first, back up affected data, and document approval with `// migration-doctor-ignore: MD006`.");
+                continue;
+            }
+
+            if (UnfilteredWriteRegex().IsMatch(sql))
+            {
+                yield return new MigrationHazard(
+                    Code: Code,
+                    Title: "Unfiltered UPDATE or DELETE in raw SQL",
+                    Severity: HazardSeverity.Warning,
+                    FilePath: document.RelativePath,
+                    LineNumber: op.LineNumber,
+                    Message: "Raw SQL runs an UPDATE or DELETE without a WHERE clause, risking full-table lock escalation and unintended data modification.",
+                    ExpandContractFix: "Add an explicit WHERE filter and batch large data backfills in chunks (e.g., 1,000–5,000 rows per transaction).");
+            }
+        }
+    }
+}
+
+/// <summary>
+/// MD007: Flags Foreign Keys added without a supporting index on the referencing columns.
+/// </summary>
+public sealed class UnindexedForeignKeyRule : IMigrationRule
+{
+    public string Code => "MD007";
+    public string Name => "Foreign Key Without Supporting Index";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        var indexes = document.Operations
+            .Where(o => o.Kind == OperationKind.CreateIndex && !string.IsNullOrWhiteSpace(o.Table) && o.Columns is { Count: > 0 })
+            .ToList();
+
+        foreach (var fk in document.Operations.Where(o => o.Kind == OperationKind.AddForeignKey))
+        {
+            if (RuleSuppression.IsSuppressed(Code, fk, document))
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(fk.Table) || fk.Columns is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            // An index covers the FK if it is on the same table and its leading columns match the FK columns.
+            var hasCoveringIndex = indexes.Any(idx =>
+                idx.Table!.Equals(fk.Table, StringComparison.OrdinalIgnoreCase)
+                && idx.Columns!.Count >= fk.Columns.Count
+                && fk.Columns.Select((col, i) => idx.Columns[i].Equals(col, StringComparison.OrdinalIgnoreCase)).All(x => x));
+
+            if (!hasCoveringIndex)
+            {
+                var colsText = string.Join(", ", fk.Columns);
+                yield return new MigrationHazard(
+                    Code: Code,
+                    Title: $"Unindexed foreign key on '{fk.Table} ({colsText})'",
+                    Severity: HazardSeverity.Warning,
+                    FilePath: document.RelativePath,
+                    LineNumber: fk.LineNumber,
+                    Message: $"Foreign key on '{fk.Table} ({colsText})' has no matching CreateIndex in this migration, which can cause full table scans and lock contention on parent deletes/updates.",
+                    ExpandContractFix: $"Add `migrationBuilder.CreateIndex(name: \"IX_{fk.Table}_{string.Join("_", fk.Columns)}\", table: \"{fk.Table}\", column: ...)` alongside the foreign key.");
+            }
+        }
+    }
+}
+
+/// <summary>
+/// MD008: Flags migrations whose Down() rollback method is empty or throws NotSupportedException.
+/// </summary>
+public sealed class IrreversibleMigrationRule : IMigrationRule
+{
+    public string Code => "MD008";
+    public string Name => "Irreversible Migration (No Down Rollback)";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        if (document.Operations.Count == 0)
+        {
+            yield break;
+        }
+
+        if (document.FileLevelSuppressedRules.Contains(Code) || document.FileLevelSuppressedRules.Contains("*"))
+        {
+            yield break;
+        }
+
+        if (!document.HasDownOperations || document.DownThrowsNotSupported)
+        {
+            var reason = document.DownThrowsNotSupported
+                ? "throws NotSupportedException"
+                : "is empty";
+
+            yield return new MigrationHazard(
+                Code: Code,
+                Title: $"Irreversible migration '{document.MigrationName}'",
+                Severity: HazardSeverity.Info,
+                FilePath: document.RelativePath,
+                LineNumber: document.ClassLineNumber,
+                Message: $"Migration '{document.MigrationName}' has {document.Operations.Count} Up() operation(s), but Down() {reason}.",
+                ExpandContractFix: "Implement matching rollback operations in Down() or document a forward-only recovery plan before deploying.");
+        }
+    }
+}
+
+internal static class RuleSuppression
+{
+    public static bool IsSuppressed(string ruleCode, MigrationOperation op, MigrationDocument doc)
+    {
+        if (doc.FileLevelSuppressedRules.Contains("*") || doc.FileLevelSuppressedRules.Contains(ruleCode))
+        {
+            return true;
+        }
+
+        return op.SuppressedRules is not null
+               && (op.SuppressedRules.Contains("*") || op.SuppressedRules.Contains(ruleCode));
+    }
+}

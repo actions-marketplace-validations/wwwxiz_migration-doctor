@@ -1,0 +1,23 @@
+# .NET build artifacts
+bin/
+obj/
+artifacts/
+*.nupkg
+*.snupkg
+TestResults/
+coverage/
+
+# IDE & Editor files
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.user
+*.suo
+*.sln.docstates
+
+# Environment & OS files
+.env
+.env.local
+.DS_Store
+Thumbs.db

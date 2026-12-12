@@ -1,0 +1,131 @@
+using System.Reflection;
+using MigrationDoctor.Cli;
+using MigrationDoctor.Reporters;
+using MigrationDoctor.Rules;
+using MigrationDoctor.Services;
+using Spectre.Console;
+
+var options = CliParser.Parse(args);
+
+if (!string.IsNullOrWhiteSpace(options.ErrorMessage))
+{
+    Console.Error.WriteLine($"Error: {options.ErrorMessage}");
+    return 2;
+}
+
+if (options.ShowVersion)
+{
+    var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
+    Console.WriteLine($"MigrationDoctor v{version}");
+    return 0;
+}
+
+if (options.ShowHelp)
+{
+    PrintHelp();
+    return 0;
+}
+
+try
+{
+    if (options.Command == "init")
+    {
+        return RunInit(options.TargetPath);
+    }
+
+    var config = ConfigLoader.Load(options.TargetPath, options.ConfigPath);
+    var discovery = new MigrationDiscovery();
+    var (rootDir, documents) = discovery.DiscoverAndParse(options.TargetPath, config, options.SinceGitRef);
+
+    var engine = new MigrationRuleEngine();
+    var report = engine.Analyze(rootDir, documents, config);
+
+    switch (options.Format)
+    {
+        case OutputFormat.Json:
+            Console.WriteLine(JsonReporter.Format(report));
+            break;
+        case OutputFormat.Sarif:
+            Console.WriteLine(SarifReporter.Format(report));
+            break;
+        case OutputFormat.Markdown:
+            Console.WriteLine(MarkdownReporter.Format(report));
+            break;
+        default:
+            TerminalReporter.Render(report);
+            break;
+    }
+
+    if (report.ErrorCount > 0)
+    {
+        return 1;
+    }
+
+    if (options.Strict && report.WarningCount > 0)
+    {
+        return 1;
+    }
+
+    return 0;
+}
+catch (FileNotFoundException ex)
+{
+    Console.Error.WriteLine($"Error: {ex.Message}");
+    return 2;
+}
+catch (DirectoryNotFoundException ex)
+{
+    Console.Error.WriteLine($"Error: {ex.Message}");
+    return 2;
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"Unexpected error: {ex.Message}");
+    return 2;
+}
+
+static int RunInit(string targetPath)
+{
+    var created = ConfigLoader.WriteStarterConfig(targetPath, out var filePath);
+    if (created)
+    {
+        AnsiConsole.MarkupLine($"[green]Created starter config:[/] {Markup.Escape(filePath)}");
+    }
+    else
+    {
+        AnsiConsole.MarkupLine($"[yellow]Config already exists:[/] {Markup.Escape(filePath)}");
+    }
+
+    return 0;
+}
+
+static void PrintHelp()
+{
+    Console.WriteLine("""
+        MigrationDoctor — Zero-Database ORM Migration Safety & Zero-Downtime Linter
+
+        USAGE:
+          migration-doctor [command] [path] [options]
+
+        COMMANDS:
+          check [path]          Audit ORM migrations for zero-downtime deployment hazards (default)
+          init [path]           Create a starter .migrationdoctor.json configuration file
+
+        OPTIONS:
+          -f, --format <fmt>    Output format: terminal | markdown | json | sarif (default: terminal)
+          --since-ref <ref>     Only audit migration files added/changed since git ref (e.g. origin/main)
+          -c, --config <path>   Path to a .migrationdoctor.json configuration file
+          --strict              Exit with code 1 on warnings as well as errors
+          -h, --help            Show help information
+          -v, --version         Show version number
+
+        INLINE SUPPRESSION:
+          Add `// migration-doctor-ignore: MD001` above an intentional Phase 2 operation.
+
+        EXAMPLES:
+          migration-doctor check .
+          migration-doctor check . --since-ref origin/main --strict
+          migration-doctor check . --format sarif > migration-doctor.sarif
+          migration-doctor init .
+        """);
+}

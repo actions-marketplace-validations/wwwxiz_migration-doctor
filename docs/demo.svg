@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="545" viewBox="0 0 900 545" role="img" aria-label="MigrationDoctor CLI Terminal Demo">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .chrome { fill: #161b22; }
+      .border { fill: none; stroke: #30363d; stroke-width: 1.5; }
+      .mono { font-family: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace; font-size: 13px; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 12.5px; fill: #8b949e; font-weight: 600; }
+      .prompt { fill: #58a6ff; font-weight: 700; }
+      .cmd { fill: #f0f6fc; font-weight: 600; }
+      .dim { fill: #8b949e; }
+      .white { fill: #e6edf3; }
+      .cyan { fill: #39c5cf; font-weight: 700; }
+      .red { fill: #f85149; font-weight: 700; }
+      .yellow { fill: #d29922; font-weight: 700; }
+      .blue { fill: #58a6ff; font-weight: 700; }
+      .green { fill: #3fb950; font-weight: 700; }
+      .box-red { fill: none; stroke: #f85149; stroke-width: 1.2; }
+      .box-dim { fill: none; stroke: #30363d; stroke-width: 1; }
+    </style>
+  </defs>
+
+  <!-- Outer Terminal Window -->
+  <rect x="1" y="1" width="898" height="543" rx="12" class="bg"/>
+  <path d="M1 13 Q1 1 13 1 L887 1 Q899 1 899 13 L899 38 L1 38 Z" class="chrome"/>
+  <rect x="1" y="1" width="898" height="543" rx="12" class="border"/>
+  <line x1="1" y1="38" x2="899" y2="38" stroke="#30363d" stroke-width="1"/>
+
+  <!-- Window Traffic Lights -->
+  <circle cx="22" cy="20" r="6" fill="#ff5f56"/>
+  <circle cx="42" cy="20" r="6" fill="#ffbd2e"/>
+  <circle cx="62" cy="20" r="6" fill="#27c93f"/>
+  <text x="450" y="24" text-anchor="middle" class="title">migration-doctor — Zero-Downtime ORM Migration Linter (Roslyn AST)</text>
+
+  <!-- Command 1 -->
+  <text x="24" y="66" class="mono"><tspan class="prompt">PS&gt; </tspan><tspan class="cmd">migration-doctor check ./samples/unsafe-migrations</tspan></text>
+
+  <!-- Summary Panel -->
+  <rect x="24" y="80" width="852" height="104" rx="6" class="box-red"/>
+  <rect x="38" y="72" width="186" height="16" class="bg"/>
+  <text x="44" y="84" class="mono cyan">MigrationDoctor Report</text>
+
+  <text x="40" y="106" class="mono"><tspan class="white" font-weight="700">Status:</tspan><tspan x="250" class="red">HIGH DOWNTIME RISK</tspan></text>
+  <text x="40" y="126" class="mono"><tspan class="white" font-weight="700">Migrations Scanned:</tspan><tspan x="250" class="white">1 file(s) (5 DDL/DML operations)</tspan></text>
+  <text x="40" y="146" class="mono"><tspan class="white" font-weight="700">Frameworks:</tspan><tspan x="250" class="white">EF Core (C#)</tspan></text>
+  <text x="40" y="166" class="mono"><tspan class="white" font-weight="700">Hazards:</tspan><tspan x="250" class="red">3 error(s)</tspan><tspan class="dim">, </tspan><tspan class="yellow">2 warning(s)</tspan><tspan class="dim">, </tspan><tspan class="blue">1 info</tspan></text>
+
+  <!-- Hazards Table -->
+  <rect x="24" y="198" width="852" height="270" rx="6" class="box-dim"/>
+  <line x1="24" y1="226" x2="876" y2="226" stroke="#30363d" stroke-width="1"/>
+  <text x="38" y="217" class="mono white" font-weight="700">Code</text>
+  <text x="105" y="217" class="mono white" font-weight="700">Sev</text>
+  <text x="172" y="217" class="mono white" font-weight="700">Line</text>
+  <text x="235" y="217" class="mono white" font-weight="700">Hazard &amp; Zero-Downtime Expand-Contract Fix</text>
+
+  <!-- MD001 -->
+  <text x="38" y="248" class="mono white" font-weight="700">MD001</text>
+  <text x="105" y="248" class="mono red">ERROR</text>
+  <text x="172" y="248" class="mono cyan">:11</text>
+  <text x="235" y="248" class="mono white" font-weight="700">Dropping column 'Invoices.LegacyTaxCode'</text>
+  <text x="235" y="266" class="mono dim">Fix: Phase 1 deploy [NotMapped] / Ignore(); Phase 2 drop column in next release.</text>
+
+  <!-- MD003 -->
+  <text x="38" y="294" class="mono white" font-weight="700">MD003</text>
+  <text x="105" y="294" class="mono red">ERROR</text>
+  <text x="172" y="294" class="mono cyan">:16</text>
+  <text x="235" y="294" class="mono white" font-weight="700">Non-nullable AddColumn 'Invoices.BillingRegion' without default</text>
+  <text x="235" y="312" class="mono dim">Fix: Expand as nullable: true, backfill rows in batches, then enforce NOT NULL.</text>
+
+  <!-- MD004 -->
+  <text x="38" y="340" class="mono white" font-weight="700">MD004</text>
+  <text x="105" y="340" class="mono red">ERROR</text>
+  <text x="172" y="340" class="mono cyan">:23</text>
+  <text x="235" y="340" class="mono white" font-weight="700">In-place column rename 'Invoices.CustomerEmail' -&gt; 'PrimaryEmail'</text>
+  <text x="235" y="358" class="mono dim">Fix: Add new column, dual-write &amp; backfill, switch reads, drop old column later.</text>
+
+  <!-- MD007 -->
+  <text x="38" y="386" class="mono white" font-weight="700">MD007</text>
+  <text x="105" y="386" class="mono yellow">WARN</text>
+  <text x="172" y="386" class="mono cyan">:29</text>
+  <text x="235" y="386" class="mono white" font-weight="700">Unindexed foreign key on 'Invoices (CustomerId)'</text>
+
+  <!-- MD006 -->
+  <text x="38" y="414" class="mono white" font-weight="700">MD006</text>
+  <text x="105" y="414" class="mono yellow">WARN</text>
+  <text x="172" y="414" class="mono cyan">:37</text>
+  <text x="235" y="414" class="mono white" font-weight="700">Unfiltered UPDATE or DELETE in raw SQL (missing WHERE clause)</text>
+
+  <!-- MD008 -->
+  <text x="38" y="442" class="mono white" font-weight="700">MD008</text>
+  <text x="105" y="442" class="mono blue">INFO</text>
+  <text x="172" y="442" class="mono cyan">:6</text>
+  <text x="235" y="442" class="mono dim">Irreversible migration 'UnsafeBillingSchemaChanges' (Down() is empty)</text>
+
+  <!-- Command 2 -->
+  <text x="24" y="500" class="mono"><tspan class="prompt">PS&gt; </tspan><tspan class="cmd">migration-doctor check ./samples/safe-migrations --strict</tspan></text>
+  <text x="24" y="524" class="mono green">Status: ZERO-DOWNTIME SAFE — 0 error(s), 0 warning(s), 0 info. Safe to deploy!</text>
+</svg>
