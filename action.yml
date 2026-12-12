@@ -1,5 +1,5 @@
 name: 'MigrationDoctor — Zero-Downtime ORM Migration Linter'
-description: 'Zero-database ORM migration safety & zero-downtime linter for Pull Requests (C# EF Core via Roslyn AST).'
+description: 'Multi-language zero-database ORM migration linter for C# (EF Core/FluentMigrator), TS, Python, Go & SQL.'
 author: 'wwwxiz'
 
 branding:
@@ -13,6 +13,10 @@ inputs:
     default: '.'
   since-ref:
     description: 'Optional git ref (e.g. origin/main) to only audit newly added or modified migration files'
+    required: false
+    default: ''
+  filter:
+    description: 'Optional language or framework filter (e.g. C#, EF Core, Prisma, Alembic, Goose)'
     required: false
     default: ''
   strict:
@@ -44,6 +48,9 @@ runs:
         ARGS=("check" "${{ inputs.path }}" "--format" "markdown")
         if [ -n "${{ inputs.since-ref }}" ]; then
           ARGS+=("--since-ref" "${{ inputs.since-ref }}")
+        fi
+        if [ -n "${{ inputs.filter }}" ]; then
+          ARGS+=("--filter" "${{ inputs.filter }}")
         fi
         if [ "${{ inputs.strict }}" = "true" ]; then
           ARGS+=("--strict")

@@ -85,6 +85,10 @@ public static class SarifReporter
         "MD006" => "Dangerous or unfiltered raw SQL in migration",
         "MD007" => "Foreign key added without supporting index",
         "MD008" => "Irreversible migration (empty or throwing Down method)",
+        "MD009" => "Non-concurrent index creation on existing table",
+        "MD010" => "Destructive primary key or unique constraint drop",
+        "MD011" => "Unique constraint or unique index added on existing table",
+        "MD012" => "Mixed schema DDL and data backfill DML in same migration",
         _ => "MigrationDoctor zero-downtime rule"
     };
 

@@ -14,6 +14,9 @@ public enum OperationKind
     CreateTable,
     CreateIndex,
     AddForeignKey,
+    AddUniqueConstraint,
+    DropConstraint,
+    DataBackfill,
     RawSql
 }
 
@@ -29,7 +32,8 @@ public enum HazardSeverity
 
 /// <summary>
 /// A single normalized DDL/DML operation extracted from a migration file
-/// (e.g., C# EF Core today; FluentMigrator, Prisma, Alembic, or Goose in future adapters).
+/// across C# (EF Core, FluentMigrator), SQL (DbUp, Prisma, Drizzle, Goose, golang-migrate),
+/// TypeScript (TypeORM, Knex), Python (Alembic, Django), and Go (Goose).
 /// </summary>
 public sealed record MigrationOperation(
     OperationKind Kind,
@@ -43,6 +47,9 @@ public sealed record MigrationOperation(
     string? ReferencedTable = null,
     IReadOnlyList<string>? Columns = null,
     string? RawSql = null,
+    bool IsUnique = false,
+    bool? IsConcurrent = null,
+    string? ConstraintKind = null,
     IReadOnlySet<string>? SuppressedRules = null);
 
 /// <summary>
@@ -58,7 +65,8 @@ public sealed record MigrationDocument(
     IReadOnlyList<MigrationOperation> Operations,
     bool HasDownOperations,
     bool DownThrowsNotSupported,
-    IReadOnlySet<string> FileLevelSuppressedRules);
+    IReadOnlySet<string> FileLevelSuppressedRules,
+    bool SupportsDownRollback = true);
 
 /// <summary>
 /// A single actionable migration safety hazard reported by an <c>IMigrationRule</c>.

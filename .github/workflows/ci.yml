@@ -30,6 +30,7 @@ jobs:
       - name: Pack .NET Global Tool
         run: dotnet pack src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release
 
-      - name: Verify safe sample migration passes --strict
+      - name: Verify repo root & safe sample migration pass --strict
         run: |
+          dotnet run --project src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release -- check . --strict
           dotnet run --project src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release -- check ./samples/safe-migrations --format markdown --strict | tee -a "$GITHUB_STEP_SUMMARY"

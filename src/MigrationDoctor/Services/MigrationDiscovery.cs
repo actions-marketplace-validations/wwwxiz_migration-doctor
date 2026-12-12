@@ -25,13 +25,24 @@ public sealed class MigrationDiscovery
 
     public MigrationDiscovery(IEnumerable<IMigrationParser>? parsers = null)
     {
-        _parsers = parsers?.ToList() ?? [new EfCoreRoslynParser()];
+        _parsers = parsers?.ToList() ?? CreateDefaultParsers();
     }
+
+    public static IReadOnlyList<IMigrationParser> CreateDefaultParsers() =>
+    [
+        new EfCoreRoslynParser(),
+        new FluentMigratorRoslynParser(),
+        new SqlMigrationParser(),
+        new TypeScriptMigrationParser(),
+        new PythonMigrationParser(),
+        new GoMigrationParser()
+    ];
 
     public (string RootDirectory, IReadOnlyList<MigrationDocument> Documents) DiscoverAndParse(
         string targetPath,
         MigrationDoctorConfig? config = null,
-        string? sinceGitRef = null)
+        string? sinceGitRef = null,
+        string? languageOrFrameworkFilter = null)
     {
         var fullTarget = Path.GetFullPath(targetPath);
 
@@ -40,7 +51,10 @@ public sealed class MigrationDiscovery
         {
             var parentDir = Path.GetDirectoryName(fullTarget) ?? fullTarget;
             var singleDoc = TryParseFile(parentDir, fullTarget);
-            return (parentDir, singleDoc is not null ? [singleDoc] : []);
+            var singleList = singleDoc is not null && MatchesFilter(singleDoc, languageOrFrameworkFilter)
+                ? new List<MigrationDocument> { singleDoc }
+                : [];
+            return (parentDir, singleList);
         }
 
         if (!Directory.Exists(fullTarget))
@@ -76,7 +90,7 @@ public sealed class MigrationDiscovery
         foreach (var file in candidateFiles)
         {
             var doc = TryParseFile(fullTarget, file);
-            if (doc is not null)
+            if (doc is not null && MatchesFilter(doc, languageOrFrameworkFilter))
             {
                 documents.Add(doc);
             }
@@ -85,16 +99,31 @@ public sealed class MigrationDiscovery
         return (fullTarget, documents);
     }
 
+    private static bool MatchesFilter(MigrationDocument doc, string? filter)
+    {
+        if (string.IsNullOrWhiteSpace(filter))
+        {
+            return true;
+        }
+
+        return doc.Language.Contains(filter, StringComparison.OrdinalIgnoreCase)
+               || doc.Framework.Contains(filter, StringComparison.OrdinalIgnoreCase);
+    }
+
     private MigrationDocument? TryParseFile(string rootDir, string filePath)
     {
         var ext = Path.GetExtension(filePath);
-        if (!_parsers.Any(p => p.SupportedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)))
+        var matchingParsers = _parsers
+            .Where(p => p.SupportedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+        if (matchingParsers.Count == 0)
         {
             return null;
         }
 
         var content = File.ReadAllText(filePath);
-        foreach (var parser in _parsers)
+        foreach (var parser in matchingParsers)
         {
             if (parser.CanParse(filePath, content))
             {

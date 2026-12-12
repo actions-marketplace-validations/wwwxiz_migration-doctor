@@ -5,6 +5,26 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-12
+
+### Added
+- **Full C# / .NET Migration Coverage**:
+  - `FluentMigratorRoslynParser` (Roslyn AST parser for `Migration`, `AutoReversingMigration`, and `ForwardOnlyMigration` fluent DDL/DML chains).
+  - Enhanced `EfCoreRoslynParser` with `AddUniqueConstraint`, `DropPrimaryKey`, `DropUniqueConstraint`, `CreateIndex(unique: true)`, and `InsertData`/`UpdateData`/`DeleteData`.
+- **Multi-Language ORM & SQL Adapters**:
+  - `SqlMigrationParser` & `SqlStatementExtractor` covering **Prisma**, **Drizzle**, **Goose SQL** (`-- +goose Up`/`Down`), **golang-migrate** (`*.up.sql`/`*.down.sql`), and **DbUp / Raw SQL**.
+  - `TypeScriptMigrationParser` covering **TypeORM** (`QueryRunner` & `.query(...)`) and **Knex** (`knex.schema` & `knex.raw(...)`).
+  - `PythonMigrationParser` covering **Alembic** (`op.*`) and **Django Migrations** (`migrations.*`).
+  - `GoMigrationParser` covering **Goose Go** code migrations (`goose.AddMigration*` & `tx.Exec*`).
+- **4 New Senior DBA Zero-Downtime Rules (`MD009`–`MD012`)**:
+  - `MD009`: Non-Concurrent Index Creation on existing tables (`CONCURRENTLY` / `ONLINE = ON`).
+  - `MD010`: Destructive Primary Key / Unique Constraint Drop.
+  - `MD011`: Unvalidated Unique Constraint / Unique Index on existing tables.
+  - `MD012`: Mixed Schema DDL and Data Backfill DML in a single transactional migration.
+- **CLI & GitHub Action Enhancements**:
+  - `migration-doctor list-frameworks` command and `--filter <language-or-framework>` flag (plus `filter` input in `action.yml`).
+  - Multi-language sample migrations under `samples/multi-language/`.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added

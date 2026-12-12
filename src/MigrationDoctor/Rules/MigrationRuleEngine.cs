@@ -24,7 +24,11 @@ public sealed class MigrationRuleEngine
         new LockingAlterColumnRule(),
         new DangerousRawSqlRule(),
         new UnindexedForeignKeyRule(),
-        new IrreversibleMigrationRule()
+        new IrreversibleMigrationRule(),
+        new NonConcurrentIndexCreationRule(),
+        new DestructiveConstraintDropRule(),
+        new UniqueConstraintOnExistingTableRule(),
+        new MixedDdlAndDataBackfillRule()
     ];
 
     public MigrationReport Analyze(

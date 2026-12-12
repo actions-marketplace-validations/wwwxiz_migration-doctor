@@ -39,6 +39,34 @@ public sealed class ReportersAndCliTests : IDisposable
         var init = CliParser.Parse(["init", "."]);
         Assert.Null(init.ErrorMessage);
         Assert.Equal("init", init.Command);
+
+        var list = CliParser.Parse(["list-frameworks"]);
+        Assert.Null(list.ErrorMessage);
+        Assert.Equal("list-frameworks", list.Command);
+
+        var filtered = CliParser.Parse(["check", ".", "--filter", "Prisma"]);
+        Assert.Null(filtered.ErrorMessage);
+        Assert.Equal("Prisma", filtered.Filter);
+    }
+
+    [Fact]
+    public void MigrationDiscovery_FilterIsolatesRequestedLanguageOrFramework()
+    {
+        var prismaFile = Path.Combine(_tempRoot, "prisma", "migrations", "001_init", "migration.sql");
+        var alembicFile = Path.Combine(_tempRoot, "alembic", "versions", "001_init.py");
+        Directory.CreateDirectory(Path.GetDirectoryName(prismaFile)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(alembicFile)!);
+
+        File.WriteAllText(prismaFile, "ALTER TABLE \"User\" DROP COLUMN \"old\";");
+        File.WriteAllText(alembicFile, "from alembic import op\ndef upgrade():\n    op.drop_column('users', 'old')\ndef downgrade():\n    pass\n");
+
+        var discovery = new MigrationDiscovery();
+        var (_, allDocs) = discovery.DiscoverAndParse(_tempRoot);
+        Assert.Equal(2, allDocs.Count);
+
+        var (_, prismaOnly) = discovery.DiscoverAndParse(_tempRoot, languageOrFrameworkFilter: "Prisma");
+        var single = Assert.Single(prismaOnly);
+        Assert.Equal("Prisma", single.Framework);
     }
 
     [Fact]

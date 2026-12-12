@@ -6,15 +6,29 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4.svg)](https://dotnet.microsoft.com/)
 
-**MigrationDoctor** is a fast, **zero-database** ORM migration safety & zero-downtime linter (**.NET Global Tool** + **GitHub Action**). It uses **Roslyn AST parsing** to catch production-downtime hazards in **C# Entity Framework Core** migrations in milliseconds—with no live database connection required.
+**MigrationDoctor** is a fast, **zero-database, multi-language** ORM migration safety & zero-downtime linter (**.NET Global Tool** + **GitHub Action**). Built C#-first with **Roslyn AST parsing** and a unified language-agnostic rule engine, it catches production-downtime hazards across **C#, SQL, TypeScript/JS, Python, and Go** migrations in milliseconds—with no live database connection required.
 
 ![MigrationDoctor Terminal Demo](docs/demo.svg)
 
-> **Try it right now** on the included sample migrations:
+> **Try it right now** on the included samples:
 > ```bash
 > migration-doctor check ./samples/unsafe-migrations
+> migration-doctor check ./samples/multi-language
 > migration-doctor check ./samples/safe-migrations --strict
+> migration-doctor list-frameworks
 > ```
+
+---
+
+## Supported Languages & ORM Frameworks
+
+| Ecosystem | Supported Migration Frameworks | File Types | Inline Suppression |
+| --- | --- | --- | --- |
+| **C# / .NET** | **Entity Framework Core**, **FluentMigrator**, **DbUp / Grate** | `.cs`, `.sql` | `// migration-doctor-ignore: MD001` |
+| **TypeScript / JS** | **Prisma**, **Drizzle**, **TypeORM**, **Knex** | `.sql`, `.ts`, `.js` | `//` or `-- migration-doctor-ignore: MD001` |
+| **Python** | **Alembic** (SQLAlchemy), **Django Migrations** | `.py` | `# migration-doctor-ignore: MD001` |
+| **Go** | **Goose** (`.sql` & `.go`), **golang-migrate** (`*.up.sql`) | `.sql`, `.go` | `--` or `// migration-doctor-ignore: MD001` |
+| **Raw SQL** | PostgreSQL, SQL Server, MySQL / MariaDB DDL scripts | `.sql` | `-- migration-doctor-ignore: MD001` |
 
 ---
 
@@ -23,10 +37,10 @@
 Database migrations compile cleanly and pass unit tests—then take down production during rolling deployments:
 - **`DropColumn` / `RenameColumn`** crashes live app pods still running the previous container version (`SELECT OldColumn ...`).
 - **`AddColumn(nullable: false)` without a default** fails immediately on non-empty production tables or acquires an exclusive table-rewrite lock.
-- **Unindexed Foreign Keys** cause lock amplification and full table scans on `JOIN` and `DELETE`.
-- **EF Core has no built-in zero-downtime migration linter**, and external schema tools require spinning up a temporary database in CI.
+- **Non-concurrent index builds** (`CREATE INDEX` without `CONCURRENTLY` / `ONLINE = ON`) block live writes on large tables.
+- **Mixed DDL + data backfills** hold exclusive schema locks across long `UPDATE` transactions.
 
-MigrationDoctor parses your migration code statically in ~50ms, pinpoints the **exact `File.cs:Line`**, and gives your team the exact **Expand-Contract** zero-downtime fix.
+MigrationDoctor parses your migration code statically in ~50ms, pinpoints the **exact `File:Line`**, and gives your team the exact **Expand-Contract** zero-downtime fix.
 
 ---
 
@@ -39,11 +53,15 @@ dotnet tool install -g Wwwxiz.MigrationDoctor
 
 ### Audit Migrations (`check`)
 ```bash
-# Audit all migrations in the repository
+# Audit all migrations across any supported language in the repository
 migration-doctor check .
 
 # Only audit NEW or modified migrations in a Pull Request (ideal for existing repos!)
 migration-doctor check . --since-ref origin/main --strict
+
+# Filter to a specific language or ORM framework
+migration-doctor check . --filter "EF Core"
+migration-doctor check . --filter "Prisma"
 
 # Output Markdown, JSON, or line-accurate SARIF 2.1.0 (for GitHub Code Scanning)
 migration-doctor check . --format markdown
@@ -98,7 +116,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # needed when using since-ref
-      - uses: wwwxiz/migration-doctor@v1
+      - uses: wwwxiz/migration-doctor@v2
         with:
           path: '.'
           since-ref: 'origin/main'
@@ -108,7 +126,7 @@ jobs:
 ```
 
 ### GitHub Code Scanning (Line-Accurate SARIF 2.1.0)
-Annotate exact `migrationBuilder.*` C# lines directly on Pull Request diffs:
+Annotate exact migration lines directly on Pull Request diffs:
 ```yaml
 - name: Run MigrationDoctor (SARIF)
   run: migration-doctor check . --since-ref origin/main --format sarif > migration-doctor.sarif
@@ -122,18 +140,22 @@ Annotate exact `migrationBuilder.*` C# lines directly on Pull Request diffs:
 
 ---
 
-## Built-in Zero-Downtime Rules
+## Built-in Zero-Downtime Rules (`MD001`–`MD012`)
 
 | Code | Name | Severity | Description |
 | --- | --- | --- | --- |
-| `MD001` | Destructive Column Drop | Error | Flags `DropColumn`, which crashes running pods querying that column during rolling deploys. |
-| `MD002` | Destructive Table Drop | Error | Flags `DropTable`, which destroys data and breaks in-flight requests. |
-| `MD003` | Non-Nullable Column Without Default | Error | Flags `AddColumn(nullable: false)` with no `defaultValue` / `defaultValueSql`. |
-| `MD004` | Unsafe Column or Table Rename | Error | Flags in-place `RenameColumn` / `RenameTable` that breaks zero-downtime rolling deploys. |
-| `MD005` | Potentially Locking AlterColumn | Warning | Flags `AlterColumn` operations that may trigger table rewrites or fail on existing NULL rows. |
-| `MD006` | Dangerous Raw SQL | Error / Warning | Flags `DROP TABLE/COLUMN`, `TRUNCATE`, or unfiltered `UPDATE`/`DELETE` without `WHERE` in `.Sql(...)`. |
-| `MD007` | Foreign Key Without Supporting Index | Warning | Flags `AddForeignKey` / `table.ForeignKey` missing a covering `CreateIndex` on referencing columns. |
-| `MD008` | Irreversible Migration | Info | Flags migrations whose `Down()` rollback method is empty or throws `NotSupportedException`. |
+| `MD001` | Destructive Column Drop | Error | Flags `DropColumn` / `RemoveField`, which crashes running pods querying that column during rolling deploys. |
+| `MD002` | Destructive Table Drop | Error | Flags `DropTable` / `DeleteModel`, which destroys data and breaks in-flight requests. |
+| `MD003` | Non-Nullable Column Without Default | Error | Flags adding a `NOT NULL` column with no `defaultValue` / `DEFAULT`. |
+| `MD004` | Unsafe Column or Table Rename | Error | Flags in-place `RenameColumn` / `RenameTable` / `RenameField` that breaks zero-downtime rolling deploys. |
+| `MD005` | Potentially Locking AlterColumn | Warning | Flags `AlterColumn` / `AlterField` operations that may trigger table rewrites or fail on existing NULL rows. |
+| `MD006` | Dangerous Raw SQL | Error / Warning | Flags `DROP TABLE/COLUMN`, `TRUNCATE`, or unfiltered `UPDATE`/`DELETE` without `WHERE`. |
+| `MD007` | Foreign Key Without Supporting Index | Warning | Flags Foreign Keys missing a covering `CreateIndex` on referencing columns. |
+| `MD008` | Irreversible Migration | Info | Flags reversible frameworks whose `Down()` / `downgrade()` method is empty or throws. |
+| `MD009` | Non-Concurrent Index Creation | Warning | Flags `CREATE INDEX` on existing tables without `CONCURRENTLY` / `ONLINE = ON` / `postgresql_concurrently=True`. |
+| `MD010` | Destructive Constraint Drop | Error | Flags dropping Primary Keys or Unique/integrity constraints in-place. |
+| `MD011` | Unique Constraint on Existing Table | Warning | Flags adding unvalidated `UNIQUE` constraints/indexes on existing tables without prior deduplication. |
+| `MD012` | Mixed Schema DDL & Data Backfill | Warning | Flags combining `ALTER TABLE` schema DDL with data backfill DML (`INSERT`/`UPDATE`/`DELETE`) in one transactional migration. |
 
 ---
 
@@ -154,16 +176,15 @@ migration-doctor init .
 
 ## Multi-Language Roadmap
 
-MigrationDoctor's core rule engine evaluates a language-agnostic `MigrationDocument` IR via pluggable `IMigrationParser` adapters:
 - [x] **C# — Entity Framework Core** (`EfCoreRoslynParser` via Roslyn AST)
-- [ ] **C# — FluentMigrator & Raw SQL** (`FluentMigratorRoslynParser`)
-- [ ] **TypeScript — Prisma & Drizzle**
-- [ ] **Python — Alembic & Django**
-- [ ] **Go — Goose & golang-migrate**
+- [x] **C# — FluentMigrator & DbUp / Raw SQL** (`FluentMigratorRoslynParser` & `SqlMigrationParser`)
+- [x] **TypeScript / JS — Prisma, Drizzle, TypeORM, & Knex** (`SqlMigrationParser` & `TypeScriptMigrationParser`)
+- [x] **Python — Alembic & Django Migrations** (`PythonMigrationParser`)
+- [x] **Go — Goose (`.sql` & `.go`) & golang-migrate** (`SqlMigrationParser` & `GoMigrationParser`)
 
 ## Contributing
 
-Contributions—especially new zero-downtime rules (`MD009+`) and language adapters (`IMigrationParser`)—are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions—new zero-downtime rules (`MD013+`) and additional ORM adapters—are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security
 

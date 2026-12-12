@@ -295,7 +295,7 @@ public sealed class IrreversibleMigrationRule : IMigrationRule
 
     public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
     {
-        if (document.Operations.Count == 0)
+        if (!document.SupportsDownRollback || document.Operations.Count == 0)
         {
             yield break;
         }
@@ -320,6 +320,169 @@ public sealed class IrreversibleMigrationRule : IMigrationRule
                 Message: $"Migration '{document.MigrationName}' has {document.Operations.Count} Up() operation(s), but Down() {reason}.",
                 ExpandContractFix: "Implement matching rollback operations in Down() or document a forward-only recovery plan before deploying.");
         }
+    }
+}
+
+/// <summary>
+/// MD009: Flags non-concurrent index creation on existing tables (locks concurrent writes in PostgreSQL / SQL Server).
+/// Skips tables newly created in the exact same migration.
+/// </summary>
+public sealed class NonConcurrentIndexCreationRule : IMigrationRule
+{
+    public string Code => "MD009";
+    public string Name => "Non-Concurrent Index Creation";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        var newlyCreatedTables = document.Operations
+            .Where(o => o.Kind == OperationKind.CreateTable && !string.IsNullOrWhiteSpace(o.Table))
+            .Select(o => o.Table!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var idx in document.Operations.Where(o => o.Kind == OperationKind.CreateIndex && o.IsConcurrent == false))
+        {
+            if (RuleSuppression.IsSuppressed(Code, idx, document))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(idx.Table) && newlyCreatedTables.Contains(idx.Table))
+            {
+                continue;
+            }
+
+            var table = string.IsNullOrWhiteSpace(idx.Table) ? "existing table" : $"'{idx.Table}'";
+            yield return new MigrationHazard(
+                Code: Code,
+                Title: $"Non-concurrent index creation on {table}",
+                Severity: HazardSeverity.Warning,
+                FilePath: document.RelativePath,
+                LineNumber: idx.LineNumber,
+                Message: $"Creating an index on {table} without CONCURRENTLY / ONLINE = ON can block concurrent INSERT/UPDATE/DELETE traffic on large tables.",
+                ExpandContractFix: "Use `CREATE INDEX CONCURRENTLY` (PostgreSQL), `WITH (ONLINE = ON)` (SQL Server), `postgresql_concurrently=True` (Alembic), or `AddIndexConcurrently` (Django) outside a transaction.");
+        }
+    }
+}
+
+/// <summary>
+/// MD010: Flags dropping primary keys or unique/integrity constraints in-place.
+/// </summary>
+public sealed class DestructiveConstraintDropRule : IMigrationRule
+{
+    public string Code => "MD010";
+    public string Name => "Destructive Constraint Drop";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.DropConstraint))
+        {
+            if (RuleSuppression.IsSuppressed(Code, op, document))
+            {
+                continue;
+            }
+
+            var kindLabel = string.IsNullOrWhiteSpace(op.ConstraintKind) ? "constraint" : op.ConstraintKind;
+            var target = !string.IsNullOrWhiteSpace(op.Table) ? $" on '{op.Table}'" : string.Empty;
+
+            yield return new MigrationHazard(
+                Code: Code,
+                Title: $"Dropping {kindLabel}{target}",
+                Severity: HazardSeverity.Error,
+                FilePath: document.RelativePath,
+                LineNumber: op.LineNumber,
+                Message: $"Dropping {kindLabel}{target} can break dependent foreign keys, logical replication, or uniqueness guarantees expected by running app pods.",
+                ExpandContractFix: "Create replacement keys/indexes first, update dependent code & FKs in an earlier deploy, then drop with `migration-doctor-ignore: MD010`.");
+        }
+    }
+}
+
+/// <summary>
+/// MD011: Flags adding a UNIQUE constraint or unique index on an existing table without pre-validation.
+/// </summary>
+public sealed class UniqueConstraintOnExistingTableRule : IMigrationRule
+{
+    public string Code => "MD011";
+    public string Name => "Unique Constraint on Existing Table";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        var newlyCreatedTables = document.Operations
+            .Where(o => o.Kind == OperationKind.CreateTable && !string.IsNullOrWhiteSpace(o.Table))
+            .Select(o => o.Table!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var candidates = document.Operations.Where(o =>
+            o.Kind == OperationKind.AddUniqueConstraint
+            || (o.Kind == OperationKind.CreateIndex && o.IsUnique));
+
+        foreach (var op in candidates)
+        {
+            if (RuleSuppression.IsSuppressed(Code, op, document))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(op.Table) && newlyCreatedTables.Contains(op.Table))
+            {
+                continue;
+            }
+
+            var table = string.IsNullOrWhiteSpace(op.Table) ? "existing table" : $"'{op.Table}'";
+            yield return new MigrationHazard(
+                Code: Code,
+                Title: $"Unique constraint/index added to existing table {table}",
+                Severity: HazardSeverity.Warning,
+                FilePath: document.RelativePath,
+                LineNumber: op.LineNumber,
+                Message: $"Enforcing uniqueness on {table} scans the entire table and fails the deployment immediately if any duplicate rows exist in production.",
+                ExpandContractFix: "Audit & deduplicate production rows first, build a `UNIQUE INDEX CONCURRENTLY`, and attach the constraint `USING INDEX` if needed.");
+        }
+    }
+}
+
+/// <summary>
+/// MD012: Flags combining schema-altering DDL on existing tables with data-modifying DML backfills in the same migration.
+/// </summary>
+public sealed class MixedDdlAndDataBackfillRule : IMigrationRule
+{
+    private static readonly HashSet<OperationKind> SchemaAlteringKinds =
+    [
+        OperationKind.AddColumn,
+        OperationKind.AlterColumn,
+        OperationKind.DropColumn,
+        OperationKind.RenameColumn,
+        OperationKind.RenameTable,
+        OperationKind.AddUniqueConstraint,
+        OperationKind.DropConstraint
+    ];
+
+    public string Code => "MD012";
+    public string Name => "Mixed Schema DDL and Data Backfill";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    {
+        var hasSchemaDdl = document.Operations.Any(o => SchemaAlteringKinds.Contains(o.Kind));
+        if (!hasSchemaDdl)
+        {
+            yield break;
+        }
+
+        var firstBackfill = document.Operations.FirstOrDefault(o =>
+            o.Kind == OperationKind.DataBackfill && !RuleSuppression.IsSuppressed(Code, o, document));
+
+        if (firstBackfill is null)
+        {
+            yield break;
+        }
+
+        yield return new MigrationHazard(
+            Code: Code,
+            Title: "Mixed schema DDL and data backfill DML in single migration",
+            Severity: HazardSeverity.Warning,
+            FilePath: document.RelativePath,
+            LineNumber: firstBackfill.LineNumber,
+            Message: "Combining ALTER TABLE schema changes with data backfill (INSERT/UPDATE/DELETE) inside one transactional migration holds exclusive DDL locks until the entire backfill finishes.",
+            ExpandContractFix: "Split into two steps: Migration 1 applies fast schema DDL only; Step 2 backfills data in small batched transactions outside the DDL lock.");
     }
 }
 

@@ -1,0 +1,128 @@
+using MigrationDoctor.Models;
+using MigrationDoctor.Parsers;
+using MigrationDoctor.Rules;
+using Xunit;
+
+namespace MigrationDoctor.Tests;
+
+public sealed class SqlMigrationParserTests : IDisposable
+{
+    private readonly SqlMigrationParser _parser = new();
+    private readonly MigrationRuleEngine _engine = new();
+    private readonly string _tempRoot;
+
+    public SqlMigrationParserTests()
+    {
+        _tempRoot = Path.Combine(Path.GetTempPath(), $"migration-doctor-sql-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempRoot);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempRoot))
+        {
+            Directory.Delete(_tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Parse_PrismaMigrationSql_DetectsFrameworkAndHazardsWithoutFalseMD008()
+    {
+        var path = "/repo/prisma/migrations/20261212_alter_user/migration.sql";
+        const string sql = """
+            ALTER TABLE "User" DROP COLUMN "oldBio";
+            ALTER TABLE "User" ADD COLUMN "country" TEXT NOT NULL;
+            CREATE INDEX "User_country_idx" ON "User"("country");
+            ALTER TABLE "User" ADD CONSTRAINT "User_email_key" UNIQUE ("email");
+            """;
+
+        Assert.True(_parser.CanParse(path, sql));
+        var doc = _parser.Parse("/repo", path, sql)!;
+
+        Assert.Equal("Prisma", doc.Framework);
+        Assert.Equal("20261212_alter_user", doc.MigrationName);
+        Assert.False(doc.SupportsDownRollback);
+
+        var report = _engine.Analyze("/repo", [doc]);
+        Assert.Contains(report.Hazards, h => h.Code == "MD001");
+        Assert.Contains(report.Hazards, h => h.Code == "MD003");
+        Assert.Contains(report.Hazards, h => h.Code == "MD009");
+        Assert.Contains(report.Hazards, h => h.Code == "MD011");
+        Assert.DoesNotContain(report.Hazards, h => h.Code == "MD008");
+    }
+
+    [Fact]
+    public void Parse_ConcurrentIndexAndDefaultValue_PassCleanly()
+    {
+        var path = "/repo/drizzle/0001_safe.sql";
+        const string sql = """
+            ALTER TABLE "orders" ADD COLUMN "notes" TEXT;
+            ALTER TABLE "orders" ADD COLUMN "priority" INT NOT NULL DEFAULT 0;
+            CREATE INDEX CONCURRENTLY "orders_priority_idx" ON "orders"("priority");
+            -- migration-doctor-ignore: MD001
+            ALTER TABLE "orders" DROP COLUMN "retired_flag";
+            """;
+
+        var doc = _parser.Parse("/repo", path, sql)!;
+        Assert.Equal("Drizzle", doc.Framework);
+
+        var report = _engine.Analyze("/repo", [doc]);
+        Assert.Empty(report.Hazards);
+    }
+
+    [Fact]
+    public void Parse_SqlServerOnlineIndex_IsTreatedAsConcurrent()
+    {
+        var path = "/repo/migrations/002_sqlserver.sql";
+        const string sql = """
+            CREATE NONCLUSTERED INDEX [IX_Invoices_CreatedAt] ON [dbo].[Invoices] ([CreatedAt] DESC) WITH (ONLINE = ON);
+            """;
+
+        var doc = _parser.Parse("/repo", path, sql)!;
+        var report = _engine.Analyze("/repo", [doc]);
+        Assert.Empty(report.Hazards);
+    }
+
+    [Fact]
+    public void Parse_GooseSql_SplitsUpAndDownCorrectly()
+    {
+        var path = "/repo/db/migrations/2026121201_goose.sql";
+        const string sql = """
+            -- +goose Up
+            ALTER TABLE payments ADD COLUMN memo TEXT;
+
+            -- +goose Down
+            ALTER TABLE payments DROP COLUMN memo;
+            """;
+
+        var doc = _parser.Parse("/repo", path, sql)!;
+        Assert.Equal("Goose", doc.Framework);
+        Assert.True(doc.HasDownOperations);
+
+        // Notice DROP COLUMN is only in +goose Down, so Up should have 0 hazards!
+        var report = _engine.Analyze("/repo", [doc]);
+        Assert.Empty(report.Hazards);
+    }
+
+    [Fact]
+    public void Parse_GolangMigrate_ChecksSiblingDownSqlFile()
+    {
+        var upPath = Path.Combine(_tempRoot, "0001_add_notes.up.sql");
+        var downPath = Path.Combine(_tempRoot, "0001_add_notes.down.sql");
+        File.WriteAllText(upPath, "ALTER TABLE users ADD COLUMN notes TEXT;");
+
+        // Without .down.sql -> flags MD008
+        var docWithoutDown = _parser.Parse(_tempRoot, upPath, File.ReadAllText(upPath))!;
+        Assert.Equal("golang-migrate", docWithoutDown.Framework);
+        Assert.False(docWithoutDown.HasDownOperations);
+        Assert.Single(_engine.Analyze(_tempRoot, [docWithoutDown]).Hazards, h => h.Code == "MD008");
+
+        // With .down.sql -> 0 hazards, and .down.sql itself is skipped by CanParse
+        File.WriteAllText(downPath, "ALTER TABLE users DROP COLUMN notes;");
+        Assert.False(_parser.CanParse(downPath, File.ReadAllText(downPath)));
+
+        var docWithDown = _parser.Parse(_tempRoot, upPath, File.ReadAllText(upPath))!;
+        Assert.True(docWithDown.HasDownOperations);
+        Assert.Empty(_engine.Analyze(_tempRoot, [docWithDown]).Hazards);
+    }
+}

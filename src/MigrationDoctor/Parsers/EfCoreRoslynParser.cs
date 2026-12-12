@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -12,14 +11,11 @@ namespace MigrationDoctor.Parsers;
 /// <c>: Migration</c> classes into line-accurate normalized <see cref="MigrationOperation"/> items
 /// with zero database connection or MSBuild compilation required.
 /// </summary>
-public sealed partial class EfCoreRoslynParser : IMigrationParser
+public sealed class EfCoreRoslynParser : IMigrationParser
 {
     public string Language => "C#";
     public string Framework => "EF Core";
     public IReadOnlyList<string> SupportedExtensions => [".cs"];
-
-    [GeneratedRegex(@"migration-doctor-ignore\s*:\s*([A-Za-z0-9_,\s\*]+)", RegexOptions.IgnoreCase)]
-    private static partial Regex IgnoreCommentRegex();
 
     public bool CanParse(string filePath, string content)
     {
@@ -30,7 +26,6 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
             return false;
         }
 
-        // Fast pre-filter before spinning up a full Roslyn syntax tree.
         return content.Contains("MigrationBuilder", StringComparison.Ordinal)
                && content.Contains("Migration", StringComparison.Ordinal);
     }
@@ -51,7 +46,7 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
         }
 
         var classLine = GetOneBasedLine(migrationClass);
-        var fileSuppressed = ExtractFileOrClassSuppressions(lines, classLine);
+        var fileSuppressed = SuppressionParser.ExtractHeaderSuppressions(lines, classLine);
 
         var upMethod = FindLifecycleMethod(migrationClass, "Up");
         var downMethod = FindLifecycleMethod(migrationClass, "Down");
@@ -82,6 +77,17 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
     private static bool IsMigrationClass(ClassDeclarationSyntax cls)
     {
         if (cls.BaseList is null)
+        {
+            return false;
+        }
+
+        // Must have a lifecycle method taking MigrationBuilder so we don't collide with FluentMigrator.
+        var hasBuilderMethod = cls.Members
+            .OfType<MethodDeclarationSyntax>()
+            .Any(m => m.ParameterList.Parameters.Count == 1
+                      && m.ParameterList.Parameters[0].Type?.ToString().Contains("MigrationBuilder", StringComparison.Ordinal) == true);
+
+        if (!hasBuilderMethod)
         {
             return false;
         }
@@ -128,7 +134,7 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
 
             var methodName = GetSimpleMethodName(memberAccess.Name);
             var line = GetOneBasedLine(invocation);
-            var suppressed = ExtractLineSuppressions(sourceLines, line);
+            var suppressed = SuppressionParser.ExtractLineSuppressions(sourceLines, line);
             var args = invocation.ArgumentList.Arguments;
 
             switch (methodName)
@@ -152,7 +158,6 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
 
                 case "AddColumn":
                 {
-                    // In EF Core MigrationBuilder.AddColumn, nullable defaults to false if omitted.
                     var isNullable = GetBoolArg(args, "nullable") ?? false;
                     var hasDefault = HasNonNullArg(args, "defaultValue")
                                      || HasNonNullArg(args, "defaultValueSql")
@@ -215,7 +220,6 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
                         Table: tableName,
                         SuppressedRules: suppressed));
 
-                    // Also extract any nested table.ForeignKey(...) constraints inside CreateTable!
                     ExtractNestedCreateTableForeignKeys(invocation, tableName, sourceLines, operations);
                     break;
                 }
@@ -223,14 +227,51 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
                 case "CreateIndex":
                 {
                     var cols = GetColumnsListArg(args, singleName: "column", multiName: "columns");
+                    var isUnique = GetBoolArg(args, "unique") ?? false;
                     operations.Add(new MigrationOperation(
                         Kind: OperationKind.CreateIndex,
                         LineNumber: line,
                         Table: GetStringArg(args, "table", positionalIndex: 1),
                         Columns: cols,
+                        IsUnique: isUnique,
                         SuppressedRules: suppressed));
                     break;
                 }
+
+                case "AddUniqueConstraint":
+                {
+                    var cols = GetColumnsListArg(args, singleName: "column", multiName: "columns");
+                    operations.Add(new MigrationOperation(
+                        Kind: OperationKind.AddUniqueConstraint,
+                        LineNumber: line,
+                        Table: GetStringArg(args, "table", positionalIndex: 1),
+                        Column: GetStringArg(args, "name", positionalIndex: 0),
+                        Columns: cols,
+                        IsUnique: true,
+                        ConstraintKind: "UniqueConstraint",
+                        SuppressedRules: suppressed));
+                    break;
+                }
+
+                case "DropPrimaryKey":
+                    operations.Add(new MigrationOperation(
+                        Kind: OperationKind.DropConstraint,
+                        LineNumber: line,
+                        Table: GetStringArg(args, "table", positionalIndex: 1),
+                        Column: GetStringArg(args, "name", positionalIndex: 0),
+                        ConstraintKind: "PrimaryKey",
+                        SuppressedRules: suppressed));
+                    break;
+
+                case "DropUniqueConstraint":
+                    operations.Add(new MigrationOperation(
+                        Kind: OperationKind.DropConstraint,
+                        LineNumber: line,
+                        Table: GetStringArg(args, "table", positionalIndex: 1),
+                        Column: GetStringArg(args, "name", positionalIndex: 0),
+                        ConstraintKind: "UniqueConstraint",
+                        SuppressedRules: suppressed));
+                    break;
 
                 case "AddForeignKey":
                 {
@@ -245,14 +286,20 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
                     break;
                 }
 
+                case "InsertData":
+                case "UpdateData":
+                case "DeleteData":
+                    operations.Add(new MigrationOperation(
+                        Kind: OperationKind.DataBackfill,
+                        LineNumber: line,
+                        Table: GetStringArg(args, "table", positionalIndex: 0),
+                        SuppressedRules: suppressed));
+                    break;
+
                 case "Sql":
                 {
                     var sqlText = GetStringArg(args, "sql", positionalIndex: 0);
-                    operations.Add(new MigrationOperation(
-                        Kind: OperationKind.RawSql,
-                        LineNumber: line,
-                        RawSql: sqlText,
-                        SuppressedRules: suppressed));
+                    SqlStatementExtractor.ExtractFromSqlSnippet(sqlText, line, suppressed, operations, preserveRawSqlOperation: true);
                     break;
                 }
             }
@@ -274,7 +321,7 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
             }
 
             var line = GetOneBasedLine(nestedCall);
-            var suppressed = ExtractLineSuppressions(sourceLines, line);
+            var suppressed = SuppressionParser.ExtractLineSuppressions(sourceLines, line);
             var args = nestedCall.ArgumentList.Arguments;
             var cols = ExtractLambdaOrStringColumns(args);
 
@@ -319,7 +366,7 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
             ? g.TypeArgumentList.Arguments[0].ToString()
             : null;
 
-    private static ArgumentSyntax? FindArg(SeparatedSyntaxList<ArgumentSyntax> args, string name, int? positionalIndex = null)
+    internal static ArgumentSyntax? FindArg(SeparatedSyntaxList<ArgumentSyntax> args, string name, int? positionalIndex = null)
     {
         var named = args.FirstOrDefault(a =>
             a.NameColon is not null
@@ -332,7 +379,6 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
 
         if (positionalIndex is int idx && idx < args.Count && args[idx].NameColon is null)
         {
-            // Only use positional index if no earlier argument used named syntax.
             var allPositionalUpToIdx = true;
             for (var i = 0; i <= idx; i++)
             {
@@ -352,7 +398,7 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
         return null;
     }
 
-    private static string? GetStringArg(SeparatedSyntaxList<ArgumentSyntax> args, string name, int? positionalIndex = null)
+    internal static string? GetStringArg(SeparatedSyntaxList<ArgumentSyntax> args, string name, int? positionalIndex = null)
     {
         var arg = FindArg(args, name, positionalIndex);
         return arg is null ? null : ExtractStringValue(arg.Expression);
@@ -424,7 +470,6 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
             return [];
         }
 
-        // Handles both `x => x.UserId` and `x => new { x.TenantId, x.UserId }`.
         return lambda.Body.DescendantNodesAndSelf()
             .OfType<MemberAccessExpressionSyntax>()
             .Select(ma => ma.Name.Identifier.Text)
@@ -432,7 +477,7 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
             .ToList();
     }
 
-    private static string? ExtractStringValue(ExpressionSyntax expr)
+    internal static string? ExtractStringValue(ExpressionSyntax expr)
     {
         return expr switch
         {
@@ -444,60 +489,6 @@ public sealed partial class EfCoreRoslynParser : IMigrationParser
         };
     }
 
-    private static int GetOneBasedLine(SyntaxNode node)
+    internal static int GetOneBasedLine(SyntaxNode node)
         => node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-
-    private static HashSet<string> ExtractFileOrClassSuppressions(string[] lines, int classOneBasedLine)
-    {
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var limit = Math.Min(lines.Length, Math.Max(classOneBasedLine, 1));
-        for (var i = 0; i < limit; i++)
-        {
-            ParseIgnoreTokensInto(lines[i], set);
-        }
-
-        return set;
-    }
-
-    private static HashSet<string> ExtractLineSuppressions(string[] lines, int oneBasedLine)
-    {
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        // Check same line and immediate preceding line (1-based index -> 0-based array).
-        var idx = oneBasedLine - 1;
-        if (idx >= 0 && idx < lines.Length)
-        {
-            ParseIgnoreTokensInto(lines[idx], set);
-        }
-
-        if (idx - 1 >= 0 && idx - 1 < lines.Length)
-        {
-            ParseIgnoreTokensInto(lines[idx - 1], set);
-        }
-
-        return set;
-    }
-
-    private static void ParseIgnoreTokensInto(string lineText, HashSet<string> target)
-    {
-        var match = IgnoreCommentRegex().Match(lineText);
-        if (!match.Success)
-        {
-            return;
-        }
-
-        var tokens = match.Groups[1].Value
-            .Split([',', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-        foreach (var token in tokens)
-        {
-            // Stop if comment continues with "-- reason"
-            if (token.StartsWith('-'))
-            {
-                break;
-            }
-
-            target.Add(token);
-        }
-    }
 }
