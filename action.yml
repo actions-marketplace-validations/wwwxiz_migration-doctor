@@ -1,5 +1,5 @@
 name: 'MigrationDoctor — Zero-Downtime ORM Migration Linter'
-description: 'Catch production-downtime ORM migration hazards (DropColumn, non-nullable AddColumn, RenameColumn, unindexed FKs) in Pull Requests.'
+description: 'Zero-database ORM migration safety & zero-downtime linter for Pull Requests (C# EF Core via Roslyn AST).'
 author: 'wwwxiz'
 
 branding:
