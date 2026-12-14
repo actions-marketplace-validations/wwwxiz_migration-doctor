@@ -13,11 +13,16 @@ public static class MarkdownReporter
     {
         var sb = new StringBuilder();
 
+        var noChangedMigrations = report.NothingScanned && !string.IsNullOrWhiteSpace(report.SinceGitRef);
         var status = report.ErrorCount > 0
             ? "❌ High Downtime Risk"
             : report.WarningCount > 0
                 ? "⚠️ Review Required"
-                : "✅ Zero-Downtime Safe";
+                : noChangedMigrations
+                    ? "✅ No Migration Changes"
+                    : report.NothingScanned
+                        ? "⚠️ No Migrations Found"
+                        : "✅ Zero-Downtime Safe";
 
         var frameworks = report.FrameworksDetected.Count > 0
             ? string.Join(", ", report.FrameworksDetected)
@@ -31,8 +36,30 @@ public static class MarkdownReporter
         sb.AppendLine("| --- | --- |");
         sb.AppendLine($"| Migrations Scanned | `{report.FilesScanned}` (`{report.TotalOperations}` operations) |");
         sb.AppendLine($"| Frameworks | `{frameworks}` |");
+        if (report.Database != DatabaseEngine.Auto)
+        {
+            sb.AppendLine($"| Database | {DatabaseEngineNames.Display(report.Database)} |");
+        }
+
+        if (report.SuppressedCount > 0)
+        {
+            sb.AppendLine($"| Suppressed | {report.SuppressedCount} finding(s) hidden by `migration-doctor-ignore` comments |");
+        }
+
         sb.AppendLine($"| Hazards | ❌ {report.ErrorCount} error(s) · ⚠️ {report.WarningCount} warning(s) · ℹ️ {report.InfoCount} info |");
         sb.AppendLine();
+
+        if (noChangedMigrations)
+        {
+            sb.AppendLine($"> ✅ No migration files changed since `{report.SinceGitRef}`. Nothing to check.");
+            return sb.ToString();
+        }
+
+        if (report.NothingScanned)
+        {
+            sb.AppendLine("> ⚠️ **No migration files were found, so nothing was checked.** Check the target path, `filter`, and `ignorePaths` in `.migrationdoctor.json`.");
+            return sb.ToString();
+        }
 
         if (report.Hazards.Count == 0)
         {

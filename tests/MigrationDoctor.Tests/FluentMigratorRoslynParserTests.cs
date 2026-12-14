@@ -104,4 +104,32 @@ public sealed class FluentMigratorRoslynParserTests
         var hazard = Assert.Single(report.Hazards);
         Assert.Equal("MD008", hazard.Code);
     }
+
+    [Fact]
+    public void CreateIndex_WithOnlineOption_IsNotFlagged()
+    {
+        var parser = new FluentMigratorRoslynParser();
+        const string code = """
+            using FluentMigrator;
+
+            [Migration(2026121299)]
+            public class AddIndexes : Migration
+            {
+                public override void Up()
+                {
+                    Create.Index("IX_Orders_Status").OnTable("Orders").OnColumn("Status").Ascending().WithOptions().Online();
+                    Create.Index("IX_Orders_Date").OnTable("Orders").OnColumn("Date");
+                }
+
+                public override void Down() { }
+            }
+            """;
+
+        var doc = parser.Parse("/repo", "/repo/Migrations/2026121299_AddIndexes.cs", code)!;
+        var report = new MigrationDoctor.Rules.MigrationRuleEngine().Analyze("/repo", [doc]);
+
+        var md009 = Assert.Single(report.Hazards, h => h.Code == "MD009");
+        Assert.Contains("'Orders'", md009.Title);
+        Assert.Equal(9, md009.LineNumber);
+    }
 }

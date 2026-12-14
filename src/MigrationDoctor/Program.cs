@@ -40,11 +40,16 @@ try
     }
 
     var config = ConfigLoader.Load(options.TargetPath, options.ConfigPath);
+    if (options.Database is { } database)
+    {
+        config = config with { Database = database };
+    }
+
     var discovery = new MigrationDiscovery();
     var (rootDir, documents) = discovery.DiscoverAndParse(options.TargetPath, config, options.SinceGitRef, options.Filter);
 
     var engine = new MigrationRuleEngine();
-    var report = engine.Analyze(rootDir, documents, config);
+    var report = engine.Analyze(rootDir, documents, config) with { SinceGitRef = options.SinceGitRef };
 
     switch (options.Format)
     {
@@ -62,17 +67,12 @@ try
             break;
     }
 
-    if (report.ErrorCount > 0)
-    {
-        return 1;
-    }
-
-    if (options.Strict && report.WarningCount > 0)
-    {
-        return 1;
-    }
-
-    return 0;
+    return ExitCodePolicy.For(report, options.Strict);
+}
+catch (ConfigException ex)
+{
+    Console.Error.WriteLine($"Config error: {ex.Message}");
+    return 2;
 }
 catch (FileNotFoundException ex)
 {
@@ -142,12 +142,14 @@ static void PrintHelp()
           --since-ref <ref>     Only audit migration files added/changed since git ref (e.g. origin/main)
           --filter <name>       Filter by language or framework (e.g. "C#", "EF Core", "Prisma", "Alembic", "Goose")
           -c, --config <path>   Path to a .migrationdoctor.json configuration file
+          --database <engine>   Target database for engine-specific advice: postgresql | sqlserver | mysql | sqlite
           --strict              Exit with code 1 on warnings as well as errors
           -h, --help            Show help information
           -v, --version         Show version number
 
         INLINE SUPPRESSION:
-          Add `// migration-doctor-ignore: MD001` (or `--` in SQL, `#` in Python) above an intentional Phase 2 change.
+          Add `// migration-doctor-ignore: MD001 -- reason` (or `--` in SQL, `#` in Python) above an intentional
+          Phase 2 change. Set "requireSuppressionReason": true in .migrationdoctor.json to make the reason mandatory.
 
         EXAMPLES:
           migration-doctor check .

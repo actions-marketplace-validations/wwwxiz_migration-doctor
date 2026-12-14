@@ -5,6 +5,74 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2026-12-14
+
+### Added
+- SARIF output is now tested against the official OASIS SARIF 2.1.0 JSON schema, for an empty report and for real findings of every severity.
+- README capability matrix: which rules each framework's parser detects, checked with a probe migration per rule and framework, with the known gaps listed.
+- TypeORM `queryRunner.createIndex` and Knex `table.index()` on existing tables are now checked by MD009 (neither has a concurrent option).
+- Knex `table.unique()` (MD011), `table.dropPrimary()` / `table.dropUnique()` (MD010), and migrations that only use `knex.raw(...)` are now read.
+- Django `AddConstraint` with a `UniqueConstraint` (MD011) and `RemoveConstraint` (MD010, kind inferred from the name) are now read.
+
+### Fixed
+- Alembic `op.alter_column(..., new_column_name=...)` is reported as a rename (MD004), and as MD005 only when it also changes the type, nullability or default.
+
+## [2.3.0] - 2026-12-14
+
+### Added
+- **`database` setting** (`.migrationdoctor.json`, `--database`, and the Action's `database` input): `postgresql`, `sqlserver`, `mysql` or `sqlite`. MD009 is skipped on MySQL and SQLite, and its message and fix are specific to PostgreSQL or SQL Server. Reports show the configured database.
+- **`requireSuppressionReason` setting**: inline suppressions must say why (`migration-doctor-ignore: MD001 -- reason`). A finding with a reasonless suppression stays in the report, with a note.
+- Reports show how many findings inline suppressions are hiding (`suppressedCount` in JSON).
+
+### Changed
+- `.migrationdoctor.json` is now validated: unknown settings (with a "did you mean" hint), unknown rule codes, wrong value types and invalid JSON stop the run with exit code 2 and name the file and the problem. Previously they were silently ignored.
+- Inline suppression parsing reads rule codes, then treats the first other word as the start of the reason, so `migration-doctor-ignore: MD001 because ...` no longer reads `because` as a rule code.
+
+## [2.2.0] - 2026-12-14
+
+### Added
+- **MD009 now checks EF Core and FluentMigrator `CreateIndex`** on existing tables. An index is treated as non-blocking when built with `.Annotation("Npgsql:CreatedConcurrently", true)` or `.Annotation("SqlServer:Online", true)` (EF Core), or `.WithOptions().Online()` / `.AsConcurrently()` (FluentMigrator). EF Core SQLite and MySQL migrations are skipped: SQLite has no online index build, and MySQL/InnoDB builds secondary indexes online by default.
+- **MD012 now checks Django `RunPython`** steps in the same atomic migration as schema changes (`AddField`, `RemoveField`, renames and so on). Migrations with `atomic = False` are skipped, and an `AlterField` alone doesn't trigger it, since it may not change the database.
+
+### Changed
+- The safe EF Core sample now builds its index online, showing the safe form of the index rule.
+
+## [2.1.1] - 2026-12-14
+
+### Fixed
+- **GitHub Action on Windows runners**: extract the prebuilt binary with PowerShell's `Expand-Archive` (Git Bash on GitHub's Windows runners has no `unzip`), which made v2.1.0 fail on Windows. Extraction or binary start-up failures now fall back to building from source unless `prebuilt: 'true'` is set.
+
+## [2.1.0] - 2026-12-14
+
+### Added
+- **Prebuilt standalone binaries** (self-contained, no .NET required) attached to every GitHub Release for `linux-x64`, `linux-arm64`, `linux-musl-x64` (Alpine), `osx-x64`, `osx-arm64` and `win-x64`, with a `SHA256SUMS` file.
+- **The GitHub Action now downloads the prebuilt binary** for its version and the runner, verifies its checksum, and runs it. It no longer installs the .NET SDK and compiles on every run, and falls back to building from source when no binary is available. New `prebuilt` input: `auto` (default), `true` (require the binary), `false` (always build from source).
+- CI runs the Action end to end on Linux, macOS and Windows; the release workflow smoke-tests the binaries and verifies the published Action on all three operating systems.
+
+### Changed
+- Action inputs are passed to the shell through environment variables instead of being interpolated into the script.
+
+## [2.0.3] - 2026-12-14
+
+False-positive fixes found by running MigrationDoctor against the migration histories of Saleor (Django), Apache Superset (Alembic), Documenso (Prisma), Bitwarden (EF Core + DbUp SQL), Mattermost (golang-migrate) and dotnet/eShop (EF Core). Across those repos, errors dropped from 806 to 672 and warnings from 2,074 to 1,044.
+
+### Fixed
+- **MD010 no longer flags dropping foreign-key, CHECK or DEFAULT constraints**, which only relax the schema (ORMs routinely drop and re-create FKs). The constraint kind comes from Alembic's `type_=` or from common naming conventions (`*_fkey`, `FK_*`, `*_pkey`, `PK_*`, `*_key`, `UQ_*`, `DF_*`, `CK_*`). Primary key, unique and unrecognised constraints are still flagged.
+- **Django `AlterField` is reported as Info (MD005)** with a pointer to `manage.py sqlmigrate`: it restates the whole field, so a `choices`/`help_text` change (no SQL) looks identical to a type change.
+- **MD003 and MD005 skip tables created in the same migration**, which are still empty.
+- **Django `ManyToManyField` is no longer treated as a column** (it creates a join table), removing false MD003 errors.
+- **Alembic table names are read correctly** when the first argument is `op.f("...")` or `None`, and inside `with op.batch_alter_table("t") as batch_op:` blocks. `op.` no longer matches inside `batch_op.`.
+- **`ADD COLUMN IF NOT EXISTS` and `ALTER TABLE IF EXISTS`** no longer produce a column named `IF`.
+- **Multi-clause `ALTER TABLE` findings point at each clause's own line**, and repeated `ALTER COLUMN` clauses on one column are reported once.
+- Identical findings are reported only once.
+
+## [2.0.2] - 2026-12-14
+
+### Fixed
+- **Empty scans are no longer reported as safe.** When no migration files are found, the report now says "No Migrations Found / nothing was checked" instead of "Zero-Downtime Safe … Safe to deploy!", and `--strict` exits with code 1 so a wrong `path` or `filter` can't produce a green CI check. With `--since-ref`, an empty scan is reported as "No Migration Changes" and still passes.
+- **Multi-clause `ALTER TABLE` statements are fully analyzed.** Statements such as Prisma's `ALTER TABLE "User" DROP COLUMN "name", ADD COLUMN "role" TEXT NOT NULL;` previously only had their first action checked; each comma-separated action is now analyzed (commas inside parentheses and quotes are respected).
+- **Schema dumps, seed data and fixtures are no longer linted as migrations.** `.sql` files such as `schema.sql`, `structure.sql`, `*.schema.sql`, `schema_*/dump_*/seed_*` files and files under `seeds/`, `fixtures/`, `testdata/`, `dumps/`, `backups/` or `docker-entrypoint-initdb.d/` are skipped (Goose and `*.up.sql` files are always checked).
+
 ## [2.0.1] - 2026-12-14
 
 ### Fixed

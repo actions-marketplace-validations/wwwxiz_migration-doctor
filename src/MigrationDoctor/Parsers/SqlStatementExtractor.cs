@@ -15,19 +15,19 @@ internal static partial class SqlStatementExtractor
     [GeneratedRegex($@"^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?<table>{Ident})", RegexOptions.IgnoreCase)]
     private static partial Regex DropTableRegex();
 
-    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?<table>{Ident})\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?(?<col>{Ident})", RegexOptions.IgnoreCase)]
+    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?<table>{Ident})\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?(?<col>{Ident})", RegexOptions.IgnoreCase)]
     private static partial Regex AlterDropColumnRegex();
 
-    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?<table>{Ident})\s+ADD\s+(?:COLUMN\s+)?(?<col>{Ident})\s+(?<rest>[\s\S]+)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?<table>{Ident})\s+ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?<col>{Ident})\s+(?<rest>[\s\S]+)$", RegexOptions.IgnoreCase)]
     private static partial Regex AlterAddColumnRegex();
 
-    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?<table>{Ident})\s+(?:ALTER\s+COLUMN|MODIFY\s+COLUMN|MODIFY)\s+(?<col>{Ident})\s+(?<rest>[\s\S]+)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?<table>{Ident})\s+(?:ALTER\s+COLUMN|MODIFY\s+COLUMN|MODIFY)\s+(?<col>{Ident})\s+(?<rest>[\s\S]+)$", RegexOptions.IgnoreCase)]
     private static partial Regex AlterColumnRegex();
 
-    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?<table>{Ident})\s+RENAME\s+COLUMN\s+(?<old>{Ident})\s+TO\s+(?<new>{Ident})", RegexOptions.IgnoreCase)]
+    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?<table>{Ident})\s+RENAME\s+COLUMN\s+(?<old>{Ident})\s+TO\s+(?<new>{Ident})", RegexOptions.IgnoreCase)]
     private static partial Regex RenameColumnRegex();
 
-    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?<table>{Ident})\s+RENAME\s+TO\s+(?<new>{Ident})", RegexOptions.IgnoreCase)]
+    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?<table>{Ident})\s+RENAME\s+TO\s+(?<new>{Ident})", RegexOptions.IgnoreCase)]
     private static partial Regex RenameTableRegex();
 
     [GeneratedRegex($@"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?<table>{Ident})\s*\((?<body>[\s\S]*)\)", RegexOptions.IgnoreCase)]
@@ -36,16 +36,16 @@ internal static partial class SqlStatementExtractor
     [GeneratedRegex($@"^\s*CREATE\s+(?<unique>UNIQUE\s+)?(?:NONCLUSTERED\s+|CLUSTERED\s+)?INDEX\s+(?<conc>CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?<name>{Ident})\s+ON\s+(?:ONLY\s+)?(?<table>{Ident})(?:\s+USING\s+[A-Za-z0-9_]+)?\s*\((?<cols>[^\)]+)\)(?<tail>[\s\S]*)$", RegexOptions.IgnoreCase)]
     private static partial Regex CreateIndexRegex();
 
-    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?<table>{Ident})\s+ADD\s+(?:CONSTRAINT\s+{Ident}\s+)?FOREIGN\s+KEY\s*\((?<cols>[^\)]+)\)\s*REFERENCES\s+(?<ref>{Ident})", RegexOptions.IgnoreCase)]
+    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?<table>{Ident})\s+ADD\s+(?:CONSTRAINT\s+{Ident}\s+)?FOREIGN\s+KEY\s*\((?<cols>[^\)]+)\)\s*REFERENCES\s+(?<ref>{Ident})", RegexOptions.IgnoreCase)]
     private static partial Regex AlterAddFkRegex();
 
     [GeneratedRegex($@"FOREIGN\s+KEY\s*\((?<cols>[^\)]+)\)\s*REFERENCES\s+(?<ref>{Ident})", RegexOptions.IgnoreCase)]
     private static partial Regex InlineTableFkRegex();
 
-    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?<table>{Ident})\s+ADD\s+(?:CONSTRAINT\s+(?<name>{Ident})\s+)?UNIQUE\s*\((?<cols>[^\)]+)\)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?<table>{Ident})\s+ADD\s+(?:CONSTRAINT\s+(?<name>{Ident})\s+)?UNIQUE\s*\((?<cols>[^\)]+)\)", RegexOptions.IgnoreCase)]
     private static partial Regex AlterAddUniqueRegex();
 
-    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?<table>{Ident})\s+DROP\s+(?:CONSTRAINT\s+(?:IF\s+EXISTS\s+)?(?<name>{Ident})|PRIMARY\s+KEY)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex($@"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?<table>{Ident})\s+DROP\s+(?:CONSTRAINT\s+(?:IF\s+EXISTS\s+)?(?<name>{Ident})|PRIMARY\s+KEY)", RegexOptions.IgnoreCase)]
     private static partial Regex AlterDropConstraintRegex();
 
     [GeneratedRegex($@"^\s*(?:UPDATE\s+(?<table>{Ident})|INSERT\s+INTO\s+(?<table>{Ident})|DELETE\s+FROM\s+(?<table>{Ident}))", RegexOptions.IgnoreCase)]
@@ -53,6 +53,9 @@ internal static partial class SqlStatementExtractor
 
     [GeneratedRegex(@"^\s*TRUNCATE\s+(?:TABLE\s+)?", RegexOptions.IgnoreCase)]
     private static partial Regex TruncateRegex();
+
+    [GeneratedRegex($@"^(?<head>\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?{Ident})\s+(?<actions>[\s\S]+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex AlterTableHeadRegex();
 
     public static void ExtractFromSqlDocument(
         string[] fullFileLines,
@@ -103,6 +106,20 @@ internal static partial class SqlStatementExtractor
         List<MigrationOperation> operations,
         bool embeddedInCode)
     {
+        // `ALTER TABLE t DROP COLUMN a, ADD COLUMN b ...` (Prisma, Drizzle, MySQL) carries several actions in one
+        // statement. Analyze each clause as its own `ALTER TABLE t <clause>` so none is silently skipped.
+        if (!embeddedInCode && TrySplitAlterTableClauses(sql, out var clauses))
+        {
+            var clauseOps = new List<MigrationOperation>();
+            foreach (var (clause, lineOffset) in clauses)
+            {
+                ParseSingleStatement(clause, lineNumber + lineOffset, suppressed, clauseOps, embeddedInCode);
+            }
+
+            operations.AddRange(MergeAlterColumnClauses(clauseOps));
+            return;
+        }
+
         // Always extract CreateIndex & DataBackfill even when embedded in code so MD009, MD011, MD012 work on .Sql(...)!
         var idxMatch = CreateIndexRegex().Match(sql);
         if (idxMatch.Success)
@@ -218,12 +235,13 @@ internal static partial class SqlStatementExtractor
         if (dropConstraintMatch.Success)
         {
             var isPk = Regex.IsMatch(sql, @"DROP\s+PRIMARY\s+KEY", RegexOptions.IgnoreCase);
+            var constraintName = CleanIdentifier(dropConstraintMatch.Groups["name"].Value);
             operations.Add(new MigrationOperation(
                 Kind: OperationKind.DropConstraint,
                 LineNumber: lineNumber,
                 Table: CleanIdentifier(dropConstraintMatch.Groups["table"].Value),
-                Column: CleanIdentifier(dropConstraintMatch.Groups["name"].Value),
-                ConstraintKind: isPk ? "PrimaryKey" : "Constraint",
+                Column: constraintName,
+                ConstraintKind: isPk ? ConstraintKinds.PrimaryKey : ConstraintKinds.FromName(constraintName),
                 SuppressedRules: suppressed));
             return;
         }
@@ -337,6 +355,12 @@ internal static partial class SqlStatementExtractor
             var cleanedLine = StripLineComments(line, ref inBlockComment);
             if (string.IsNullOrWhiteSpace(cleanedLine))
             {
+                // Keep one '\n' per source line inside a statement so clause line numbers can be recovered.
+                if (sb.Length > 0)
+                {
+                    sb.Append('\n');
+                }
+
                 continue;
             }
 
@@ -364,7 +388,8 @@ internal static partial class SqlStatementExtractor
                         stmtStartLine = oneBased;
                     }
 
-                    sb.Append(part).Append(' ');
+                    // Statements that end on this line are yielded below; one that continues gets the line break.
+                    sb.Append(part).Append('\n');
                 }
 
                 // A semicolon occurred after parts[p] for all p < parts.Count - 1
@@ -381,6 +406,123 @@ internal static partial class SqlStatementExtractor
         {
             yield return (sb.ToString().Trim(), stmtStartLine < 0 ? startOneBasedLine : stmtStartLine);
         }
+    }
+
+    /// <summary>
+    /// Splits a multi-action <c>ALTER TABLE</c> on top-level commas (ignoring commas inside parentheses,
+    /// such as <c>NUMERIC(10,2)</c> or key column lists, and inside quotes) into one statement per action.
+    /// Each clause comes with its line offset from the statement's first line.
+    /// Returns false for single-action statements.
+    /// </summary>
+    internal static bool TrySplitAlterTableClauses(string sql, out List<(string Clause, int LineOffset)> clauses)
+    {
+        clauses = [];
+        var match = AlterTableHeadRegex().Match(sql);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var head = Regex.Replace(match.Groups["head"].Value.Trim(), @"\s+", " ");
+        var actions = match.Groups["actions"].Value;
+        var actionsStart = match.Groups["actions"].Index;
+        var parts = new List<(string Text, int Start)>();
+        var sb = new StringBuilder();
+        var partStart = 0;
+        var depth = 0;
+        char? quote = null;
+
+        for (var i = 0; i < actions.Length; i++)
+        {
+            var ch = actions[i];
+            if (quote is not null)
+            {
+                if (ch == quote || (quote == '[' && ch == ']'))
+                {
+                    quote = null;
+                }
+
+                sb.Append(ch);
+                continue;
+            }
+
+            switch (ch)
+            {
+                case '\'' or '"' or '`' or '[':
+                    quote = ch;
+                    sb.Append(ch);
+                    break;
+                case '(':
+                    depth++;
+                    sb.Append(ch);
+                    break;
+                case ')':
+                    depth = Math.Max(0, depth - 1);
+                    sb.Append(ch);
+                    break;
+                case ',' when depth == 0:
+                    parts.Add((sb.ToString(), partStart));
+                    sb.Clear();
+                    partStart = i + 1;
+                    break;
+                default:
+                    sb.Append(ch);
+                    break;
+            }
+        }
+
+        parts.Add((sb.ToString(), partStart));
+        var nonEmpty = parts.Where(p => !string.IsNullOrWhiteSpace(p.Text)).ToList();
+        if (nonEmpty.Count < 2)
+        {
+            return false;
+        }
+
+        foreach (var (text, start) in nonEmpty)
+        {
+            var leading = text.Length - text.TrimStart().Length;
+            var clauseStartInSql = actionsStart + start + leading;
+            var lineOffset = sql.AsSpan(0, clauseStartInSql).Count('\n');
+            clauses.Add(($"{head} {text.Trim()}", lineOffset));
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Prisma and Drizzle emit several <c>ALTER COLUMN</c> clauses for the same column in one statement
+    /// (<c>SET DEFAULT 0, SET DATA TYPE ...</c>). Report the column once, at its first clause, and keep a
+    /// NOT NULL tightening from any of its clauses.
+    /// </summary>
+    private static IEnumerable<MigrationOperation> MergeAlterColumnClauses(List<MigrationOperation> clauseOps)
+    {
+        var firstAlterByColumn = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var merged = new List<MigrationOperation>();
+
+        foreach (var op in clauseOps)
+        {
+            if (op.Kind != OperationKind.AlterColumn)
+            {
+                merged.Add(op);
+                continue;
+            }
+
+            var key = $"{op.Table}.{op.Column}";
+            if (firstAlterByColumn.TryGetValue(key, out var idx))
+            {
+                if (op.IsNullable == false)
+                {
+                    merged[idx] = merged[idx] with { IsNullable = false };
+                }
+
+                continue;
+            }
+
+            firstAlterByColumn[key] = merged.Count;
+            merged.Add(op);
+        }
+
+        return merged;
     }
 
     private static string StripLineComments(string line, ref bool inBlockComment)

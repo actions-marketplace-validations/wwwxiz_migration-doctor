@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="586" viewBox="0 0 960 586" role="img" aria-label="MigrationDoctor findings in real open-source migration histories">
+<style>.m{font-family:"Cascadia Code","JetBrains Mono",Consolas,monospace;font-size:13px}.t{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}</style>
+<rect x="1" y="1" width="958" height="584" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+<path d="M1 13 Q1 1 13 1 L947 1 Q959 1 959 13 L959 38 L1 38 Z" fill="#161b22"/>
+<circle cx="22" cy="20" r="6" fill="#f85149"/><circle cx="42" cy="20" r="6" fill="#d29922"/><circle cx="62" cy="20" r="6" fill="#3fb950"/>
+<text x="480.0" y="24" text-anchor="middle" class="t" font-size="12.5" font-weight="600" fill="#8b949e">migration-doctor check &#8212; real findings, real repositories (v2.2.0)</text>
+<text x="24" y="66" class="m"><tspan fill="#58a6ff" font-weight="700">$</tspan><tspan fill="#f0f6fc" font-weight="600"> migration-doctor check ./open-source-migrations</tspan></text>
+<rect x="20" y="92" width="920" height="100" rx="6" fill="none" stroke="#30363d"/>
+<text x="34" y="114" class="m"><tspan fill="#f85149" font-weight="700">MD003 ERROR</tspan><tspan fill="#e6edf3" font-weight="700">  Non-nullable AddColumn &#x27;Folder.type&#x27; without default</tspan></text>
+<text x="34" y="134" class="m" fill="#39c5cf">Documenso  <tspan fill="#8b949e">packages/prisma/migrations/20250404111643_add_folder_type_and_template_folders/migration.sql:11</tspan></text>
+<text x="34" y="156" class="m" fill="#f0f6fc">  11 | ALTER TABLE &quot;Folder&quot; ADD COLUMN     &quot;type&quot; &quot;FolderType&quot; NOT NULL;</text>
+<text x="34" y="178" class="t" font-size="12.5" fill="#8b949e">Prisma&#x27;s own generated warning in the same file: “not possible if the table is not empty”</text>
+<rect x="20" y="204" width="920" height="100" rx="6" fill="none" stroke="#30363d"/>
+<text x="34" y="226" class="m"><tspan fill="#d29922" font-weight="700">MD009 WARN </tspan><tspan fill="#e6edf3" font-weight="700">  Non-concurrent index creation on &#x27;Send&#x27;</tspan></text>
+<text x="34" y="246" class="m" fill="#39c5cf">Bitwarden  <tspan fill="#8b949e">util/PostgresMigrations/Migrations/20261211183852_AddSendCipherIdIndex.cs:13</tspan></text>
+<text x="34" y="268" class="m" fill="#f0f6fc">  13 | migrationBuilder.CreateIndex(name: &quot;IX_Send_CipherId&quot;, table: &quot;Send&quot;, column: &quot;CipherId&quot;);</text>
+<text x="34" y="290" class="t" font-size="12.5" fill="#8b949e">EF Core CreateIndex on the existing Send table, PostgreSQL provider, no CreatedConcurrently</text>
+<rect x="20" y="316" width="920" height="100" rx="6" fill="none" stroke="#30363d"/>
+<text x="34" y="338" class="m"><tspan fill="#f85149" font-weight="700">MD003 ERROR</tspan><tspan fill="#e6edf3" font-weight="700">  Non-nullable AddColumn &#x27;translations.state&#x27; without default</tspan></text>
+<text x="34" y="358" class="m" fill="#39c5cf">Mattermost  <tspan fill="#8b949e">server/channels/db/migrations/postgres/000150_add_translation_state.up.sql:2</tspan></text>
+<text x="34" y="380" class="m" fill="#f0f6fc">   2 | ALTER TABLE translations ADD COLUMN IF NOT EXISTS state varchar(20) NOT NULL;</text>
+<text x="34" y="402" class="t" font-size="12.5" fill="#8b949e">The file&#x27;s own comment: “No default value - all inserts must explicitly provide a state”</text>
+<rect x="20" y="428" width="920" height="100" rx="6" fill="none" stroke="#30363d"/>
+<text x="34" y="450" class="m"><tspan fill="#d29922" font-weight="700">MD012 WARN </tspan><tspan fill="#e6edf3" font-weight="700">  Mixed schema DDL and data backfill DML in single migration</tspan></text>
+<text x="34" y="470" class="m" fill="#39c5cf">Documenso  <tspan fill="#8b949e">packages/prisma/migrations/20260922002213_add_envelope_contents/migration.sql:14</tspan></text>
+<text x="34" y="492" class="m" fill="#f0f6fc">  14 | UPDATE &quot;OrganisationClaim&quot; SET &quot;envelopeContentCount&quot; = 0, &quot;envelopeContentImageCount&quot; = 0;</text>
+<text x="34" y="514" class="t" font-size="12.5" fill="#8b949e">UPDATE backfill in the same migration as the ALTER TABLE</text>
+<text x="24" y="568" class="t" font-size="12" fill="#8b949e">Source lines copied verbatim from each project's public migration history. A finding means the pattern needs a deliberate plan, not that the project shipped a bug.</text></svg>

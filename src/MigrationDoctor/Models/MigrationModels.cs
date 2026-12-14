@@ -21,6 +21,62 @@ public enum OperationKind
 }
 
 /// <summary>
+/// Normalized <see cref="MigrationOperation.ConstraintKind"/> values, plus inference of the kind
+/// from common constraint naming conventions when the migration doesn't state it.
+/// </summary>
+public static class ConstraintKinds
+{
+    public const string PrimaryKey = "PrimaryKey";
+    public const string UniqueConstraint = "UniqueConstraint";
+    public const string ForeignKey = "ForeignKey";
+    public const string Check = "Check";
+    public const string Default = "Default";
+    public const string Constraint = "Constraint";
+
+    /// <summary>
+    /// Infers a constraint kind from its name: Postgres defaults (<c>t_col_fkey</c>, <c>t_pkey</c>, <c>t_col_key</c>,
+    /// <c>t_col_check</c>), EF Core / SQL Server prefixes (<c>FK_</c>, <c>PK_</c>, <c>UQ_</c>/<c>AK_</c>, <c>CK_</c>, <c>DF_</c>)
+    /// and Alembic/Rails style prefixes (<c>fk_</c>, <c>uq_</c>, <c>ck_</c>).
+    /// </summary>
+    public static string FromName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Constraint;
+        }
+
+        var n = name.Trim().Trim('"', '[', ']', '`').ToLowerInvariant();
+
+        if (n.StartsWith("fk_") || n.StartsWith("fk-") || System.Text.RegularExpressions.Regex.IsMatch(n, @"_(fkey\d*|fk)$"))
+        {
+            return ForeignKey;
+        }
+
+        if (n.StartsWith("pk_") || n.StartsWith("pk-") || n.EndsWith("_pkey"))
+        {
+            return PrimaryKey;
+        }
+
+        if (n.StartsWith("df_") || n.EndsWith("_default"))
+        {
+            return Default;
+        }
+
+        if (n.StartsWith("ck_") || n.StartsWith("chk_") || n.EndsWith("_check"))
+        {
+            return Check;
+        }
+
+        if (n.StartsWith("uq_") || n.StartsWith("ak_") || n.StartsWith("uk_") || n.EndsWith("_key") || n.EndsWith("_unique") || n.EndsWith("_uniq"))
+        {
+            return UniqueConstraint;
+        }
+
+        return Constraint;
+    }
+}
+
+/// <summary>
 /// Severity level for a zero-downtime or migration safety hazard.
 /// </summary>
 public enum HazardSeverity
@@ -35,6 +91,10 @@ public enum HazardSeverity
 /// across C# (EF Core, FluentMigrator), SQL (DbUp, Prisma, Drizzle, Goose, golang-migrate),
 /// TypeScript (TypeORM, Knex), Python (Alembic, Django), and Go (Goose).
 /// </summary>
+/// <param name="RequiresPriorState">
+/// True when the operation states only the column's new definition (e.g. Django <c>AlterField</c>), so whether it
+/// changes the database at all depends on the previous model state, which a static scan can't see.
+/// </param>
 public sealed record MigrationOperation(
     OperationKind Kind,
     int LineNumber,
@@ -50,7 +110,8 @@ public sealed record MigrationOperation(
     bool IsUnique = false,
     bool? IsConcurrent = null,
     string? ConstraintKind = null,
-    IReadOnlySet<string>? SuppressedRules = null);
+    IReadOnlySet<string>? SuppressedRules = null,
+    bool RequiresPriorState = false);
 
 /// <summary>
 /// Normalized representation of one parsed migration file.
@@ -66,7 +127,11 @@ public sealed record MigrationDocument(
     bool HasDownOperations,
     bool DownThrowsNotSupported,
     IReadOnlySet<string> FileLevelSuppressedRules,
-    bool SupportsDownRollback = true);
+    bool SupportsDownRollback = true)
+{
+    /// <summary>The database the migration targets, from configuration; <see cref="DatabaseEngine.Auto"/> when unknown.</summary>
+    public DatabaseEngine Database { get; init; } = DatabaseEngine.Auto;
+}
 
 /// <summary>
 /// A single actionable migration safety hazard reported by an <c>IMigrationRule</c>.
@@ -94,6 +159,21 @@ public sealed record MigrationReport(
     public int ErrorCount => Hazards.Count(h => h.Severity == HazardSeverity.Error);
     public int WarningCount => Hazards.Count(h => h.Severity == HazardSeverity.Warning);
     public int InfoCount => Hazards.Count(h => h.Severity == HazardSeverity.Info);
+
+    /// <summary>
+    /// The git ref used with <c>--since-ref</c>, if any. When set, scanning zero files is expected
+    /// (the change touched no migrations); when unset, zero files usually means a wrong path or filter.
+    /// </summary>
+    public string? SinceGitRef { get; init; }
+
+    /// <summary>The database engine the rules were tuned for; <see cref="DatabaseEngine.Auto"/> when not configured.</summary>
+    public DatabaseEngine Database { get; init; } = DatabaseEngine.Auto;
+
+    /// <summary>Findings hidden by inline <c>migration-doctor-ignore</c> comments.</summary>
+    public int SuppressedCount { get; init; }
+
+    /// <summary>True when nothing was scanned, so the report cannot claim the migrations are safe.</summary>
+    public bool NothingScanned => FilesScanned == 0;
 }
 
 /// <summary>
@@ -101,7 +181,50 @@ public sealed record MigrationReport(
 /// </summary>
 public sealed record MigrationDoctorConfig(
     IReadOnlyList<string> IgnoreRules,
-    IReadOnlyList<string> IgnorePaths)
+    IReadOnlyList<string> IgnorePaths,
+    DatabaseEngine Database = DatabaseEngine.Auto,
+    bool RequireSuppressionReason = false)
 {
     public static MigrationDoctorConfig Empty { get; } = new([], []);
+}
+
+/// <summary>
+/// The database a project's migrations run against. Lock behaviour differs by engine, so rules can tune
+/// their severity and fix text to it. <see cref="Auto"/> means unknown: rules give engine-neutral advice.
+/// </summary>
+public enum DatabaseEngine
+{
+    Auto,
+    PostgreSql,
+    SqlServer,
+    MySql,
+    Sqlite
+}
+
+public static class DatabaseEngineNames
+{
+    public const string Expected = "postgresql, sqlserver, mysql, sqlite";
+
+    public static bool TryParse(string? value, out DatabaseEngine engine)
+    {
+        engine = (value ?? "").Trim().ToLowerInvariant() switch
+        {
+            "postgresql" or "postgres" or "pg" => DatabaseEngine.PostgreSql,
+            "sqlserver" or "mssql" or "azuresql" => DatabaseEngine.SqlServer,
+            "mysql" or "mariadb" => DatabaseEngine.MySql,
+            "sqlite" => DatabaseEngine.Sqlite,
+            "auto" => DatabaseEngine.Auto,
+            _ => (DatabaseEngine)(-1)
+        };
+        return Enum.IsDefined(engine);
+    }
+
+    public static string Display(DatabaseEngine engine) => engine switch
+    {
+        DatabaseEngine.PostgreSql => "PostgreSQL",
+        DatabaseEngine.SqlServer => "SQL Server",
+        DatabaseEngine.MySql => "MySQL / MariaDB",
+        DatabaseEngine.Sqlite => "SQLite",
+        _ => "Not set (engine-neutral advice)"
+    };
 }

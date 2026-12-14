@@ -381,6 +381,8 @@ public sealed class FluentMigratorRoslynParser : IMigrationParser
                         .SelectMany(c => c.StringArgs)
                         .ToList();
                     var isUnique = chain.Any(c => c.Name == "Unique");
+                    // `.WithOptions().Online()` (SQL Server) or `.AsConcurrently()` (Postgres extension) build without blocking writes.
+                    var isConcurrent = chain.Any(c => c.Name is "Online" or "AsConcurrently" or "Concurrently");
 
                     operations.Add(new MigrationOperation(
                         Kind: OperationKind.CreateIndex,
@@ -388,6 +390,7 @@ public sealed class FluentMigratorRoslynParser : IMigrationParser
                         Table: table,
                         Columns: cols,
                         IsUnique: isUnique,
+                        IsConcurrent: isConcurrent,
                         SuppressedRules: suppressed));
                 }
                 else if (first.Name == "UniqueConstraint")

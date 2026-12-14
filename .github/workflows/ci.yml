@@ -30,7 +30,44 @@ jobs:
       - name: Pack .NET Global Tool
         run: dotnet pack src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release
 
-      - name: Verify repo root & safe sample migration pass --strict
+      - name: Verify repo root scans cleanly & safe sample migration passes --strict
         run: |
-          dotnet run --project src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release -- check . --strict
+          # The repo root has no migrations of its own (samples/ is ignored in .migrationdoctor.json),
+          # and --strict fails an empty scan by design, so the root smoke test runs without --strict.
+          dotnet run --project src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release -- check .
           dotnet run --project src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release -- check ./samples/safe-migrations --format markdown --strict | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Exercises the composite Action end to end on each OS. `uses: ./` builds from source
+  # (prebuilt binaries are verified by the release workflow once they are published).
+  action:
+    name: Action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Safe samples pass --strict
+        uses: ./
+        with:
+          path: ./samples/safe-migrations
+          strict: 'true'
+          write-summary: 'false'
+
+      - name: Unsafe samples fail
+        id: unsafe
+        continue-on-error: true
+        uses: ./
+        with:
+          path: ./samples/unsafe-migrations
+          write-summary: 'false'
+
+      - name: Expect the unsafe run to fail
+        if: steps.unsafe.outcome != 'failure'
+        shell: bash
+        run: |
+          echo "::error::Expected the Action to fail on samples/unsafe-migrations"
+          exit 1

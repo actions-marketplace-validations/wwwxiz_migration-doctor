@@ -73,4 +73,60 @@ public sealed class EfCoreRoslynParserTests
         Assert.NotNull(dropCol.SuppressedRules);
         Assert.Contains("MD001", dropCol.SuppressedRules);
     }
+
+    [Fact]
+    public void CreateIndex_OnExistingTable_IsFlaggedUnlessBuiltOnline()
+    {
+        const string code = """
+            using Microsoft.EntityFrameworkCore.Migrations;
+
+            public partial class AddIndexes : Migration
+            {
+                protected override void Up(MigrationBuilder migrationBuilder)
+                {
+                    migrationBuilder.CreateTable(name: "Invoices", columns: table => new { Id = table.Column<int>() });
+                    migrationBuilder.CreateIndex(name: "IX_Invoices_Id", table: "Invoices", column: "Id");
+                    migrationBuilder.CreateIndex(name: "IX_Orders_CustomerId", table: "Orders", column: "CustomerId");
+                    migrationBuilder.CreateIndex(name: "IX_Orders_Status", table: "Orders", column: "Status")
+                        .Annotation("Npgsql:CreatedConcurrently", true);
+                    migrationBuilder.CreateIndex(name: "IX_Orders_Date", table: "Orders", column: "Date")
+                        .Annotation("SqlServer:Online", true);
+                }
+
+                protected override void Down(MigrationBuilder migrationBuilder) { }
+            }
+            """;
+
+        var doc = _parser.Parse("/repo", "/repo/Migrations/20240101_AddIndexes.cs", code)!;
+        var report = new MigrationDoctor.Rules.MigrationRuleEngine().Analyze("/repo", [doc]);
+
+        // Only the plain index on the existing Orders table blocks writes.
+        var md009 = Assert.Single(report.Hazards, h => h.Code == "MD009");
+        Assert.Equal(9, md009.LineNumber);
+    }
+
+    [Theory]
+    [InlineData("/repo/util/SqliteMigrations/Migrations/20240101_AddIndex.cs")]
+    [InlineData("/repo/util/MySqlMigrations/Migrations/20240101_AddIndex.cs")]
+    public void CreateIndex_InSqliteOrMySqlMigration_IsNotFlagged(string path)
+    {
+        const string code = """
+            using Microsoft.EntityFrameworkCore.Migrations;
+
+            public partial class AddIndex : Migration
+            {
+                protected override void Up(MigrationBuilder migrationBuilder)
+                {
+                    migrationBuilder.CreateIndex(name: "IX_Orders_CustomerId", table: "Orders", column: "CustomerId");
+                }
+
+                protected override void Down(MigrationBuilder migrationBuilder) { }
+            }
+            """;
+
+        var doc = _parser.Parse("/repo", path, code)!;
+        var report = new MigrationDoctor.Rules.MigrationRuleEngine().Analyze("/repo", [doc]);
+
+        Assert.DoesNotContain(report.Hazards, h => h.Code == "MD009");
+    }
 }

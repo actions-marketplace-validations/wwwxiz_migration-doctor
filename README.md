@@ -42,11 +42,49 @@ Database migrations compile cleanly and pass unit tests—then take down product
 
 MigrationDoctor parses your migration code statically in ~50ms, pinpoints the **exact `File:Line`**, and gives your team the exact **Expand-Contract** zero-downtime fix.
 
+These failures cause real outages. Public write-ups from [GitLab](https://gitlab.com/gitlab-com/gl-infra/production/-/work_items/300) and [FireHydrant](https://firehydrant.com/blog/20210204-incident-retrospective/) describe about 90 minutes of degraded service each from index migrations. [Another postmortem](https://gist.github.com/dwbutler/1034446c1aba231ca8d8639d3be78c6b) records 25 minutes of downtime from one `ALTER TABLE` waiting for its lock.
+
+---
+
+## Proof: Tested on Real Projects
+
+MigrationDoctor v2.2.0 was run over the full public migration histories of six open-source projects: **2,777 migration files** across Django, Alembic, Prisma, EF Core, SQL and golang-migrate. It needed no database, and each project took under 1.5 seconds on a laptop.
+
+![Findings per project on six open-source migration histories](docs/proof-benchmark.svg)
+
+| Project | Framework | Migration files | Errors | Warnings |
+| --- | --- | ---: | ---: | ---: |
+| [Saleor](https://github.com/saleor/saleor) | Django | 1,445 | 426 | 238 |
+| [Bitwarden server](https://github.com/bitwarden/server) | EF Core + SQL | 576 | 79 | 368 |
+| [Apache Superset](https://github.com/apache/superset) | Alembic | 328 | 66 | 189 |
+| [Mattermost](https://github.com/mattermost/mattermost) | golang-migrate | 244 | 24 | 55 |
+| [Documenso](https://github.com/documenso/documenso) | Prisma | 173 | 65 | 277 |
+| [eShop](https://github.com/dotnet/eShop) | EF Core | 11 | 12 | 12 |
+
+Here are four of those findings, with the real source line from each project:
+
+![Real findings from Documenso, Bitwarden and Mattermost migration histories](docs/proof-real-findings.svg)
+
+These totals cover years of history, and most findings were safe when they shipped, because the table was new or small or the team handled the rollout by hand. A finding means the pattern needs a deliberate plan, not that a project shipped a bug. With `since-ref`, your team sees only the findings in its next pull request. Where a finding is intentional, as the Mattermost comment above shows, approve it inline with `migration-doctor-ignore: MD003`.
+
+Running the tool on these histories also exposed its own false positives, which were then fixed. From v2.0.2 to v2.2.0, errors fell from 806 to 672 and warnings from 2,074 to 1,139.
+
 ---
 
 ## Quick Start
 
-### Install as a .NET Global Tool
+### In CI: GitHub Action (no .NET needed)
+The Action downloads a prebuilt, checksum-verified binary for the runner (Linux x64/arm64, Alpine, macOS, Windows), so Python, Node and Go projects don't need the .NET SDK. See [GitHub Action Usage](#github-action-usage).
+
+### Locally: standalone binary (no .NET needed)
+Download `migration-doctor-<os>-<arch>` from the [latest release](https://github.com/wwwxiz/migration-doctor/releases/latest) and put it on your `PATH`:
+```bash
+# Linux x64 (also: linux-arm64, linux-musl-x64, osx-arm64, osx-x64; Windows: migration-doctor-win-x64.zip)
+curl -fsSL https://github.com/wwwxiz/migration-doctor/releases/latest/download/migration-doctor-linux-x64.tar.gz | tar -xz
+./migration-doctor check .
+```
+
+### Or as a .NET Global Tool
 ```bash
 dotnet tool install -g Wwwxiz.MigrationDoctor
 ```
@@ -120,10 +158,13 @@ jobs:
         with:
           path: '.'
           since-ref: 'origin/main'
+          database: 'postgresql' # optional: postgresql | sqlserver | mysql | sqlite
           strict: 'false'
           write-summary: 'true'
           comment-pr: 'true'
 ```
+
+The Action runs the prebuilt binary from the matching release (`v2` → the latest `v2.x.y`), verifying it against the release's `SHA256SUMS`. If no binary exists for the runner, it falls back to building from source. Set `prebuilt: 'false'` to always build from source, or `prebuilt: 'true'` to fail instead of falling back.
 
 ### GitHub Code Scanning (Line-Accurate SARIF 2.1.0)
 Annotate exact migration lines directly on Pull Request diffs:
@@ -157,6 +198,31 @@ Annotate exact migration lines directly on Pull Request diffs:
 | `MD011` | Unique Constraint on Existing Table | Warning | Flags adding unvalidated `UNIQUE` constraints/indexes on existing tables without prior deduplication. |
 | `MD012` | Mixed Schema DDL & Data Backfill | Warning | Flags combining `ALTER TABLE` schema DDL with data backfill DML (`INSERT`/`UPDATE`/`DELETE`) in one transactional migration. |
 
+### Capability Matrix
+
+What each framework's parser detects. Every cell was checked with a probe migration written in that framework's own API, and the rule fires on all of them. "SQL files" covers Prisma, Drizzle, DbUp / Grate, golang-migrate and Goose `.sql` migrations, plus raw SQL embedded in any framework (`migrationBuilder.Sql`, `Execute.Sql`, `queryRunner.query`, `knex.raw`, `op.execute`, `RunSQL`, Goose `Exec`).
+
+| Rule | EF Core | FluentMigrator | TypeORM | Knex | Alembic | Django | Goose (Go) | SQL files |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| MD001 Drop column | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD002 Drop table | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD003 `NOT NULL` without default | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD004 Rename column | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD005 Alter column | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ ¹ | ✅ | ✅ |
+| MD006 Raw `DELETE` / `TRUNCATE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD007 FK without index | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD008 No rollback | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a ² |
+| MD009 Blocking index build | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD010 Drop primary key / unique | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ ³ | ✅ | ✅ |
+| MD011 Unique on existing table | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD012 Backfill with schema change | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+1. Django `AlterField` is reported as info, because whether it changes the database depends on the previous field definition; check it with `manage.py sqlmigrate`.
+2. Prisma and Drizzle have no down migrations, so there is nothing to check.
+3. Django `RemoveConstraint` doesn't say what kind of constraint it drops, so the kind is inferred from its name (`uq_`, `_pkey`, `ck_` and so on); check constraints are not flagged.
+
+Parsing method: EF Core and FluentMigrator are read with the Roslyn C# compiler, so formatting, named arguments and chained calls don't matter. The other frameworks are read with patterns over the source, so a table or column name held in a variable is reported without the name. Only MD009 adjusts to the configured `database` today: it is skipped on MySQL and SQLite and gives PostgreSQL- or SQL Server-specific fixes.
+
 ---
 
 ## Configuration (`.migrationdoctor.json`)
@@ -168,9 +234,20 @@ migration-doctor init .
 ```json
 {
   "ignoreRules": ["MD008"],
-  "ignorePaths": ["samples"]
+  "ignorePaths": ["samples"],
+  "database": "postgresql",
+  "requireSuppressionReason": true
 }
 ```
+
+| Setting | What it does |
+| --- | --- |
+| `ignoreRules` | Rule codes to turn off for the whole project. |
+| `ignorePaths` | Folders or files to skip. |
+| `database` | `postgresql`, `sqlserver`, `mysql` or `sqlite`. Tunes the rules to how that engine locks. For example, MD009 is skipped on MySQL, which builds indexes online by default, and its fix names the exact EF Core annotation for your engine. Without it, the advice is engine-neutral. `--database` on the command line overrides it. |
+| `requireSuppressionReason` | When `true`, an inline suppression only counts if it says why: `migration-doctor-ignore: MD001 -- column unused since v2.4`. A finding with a reasonless suppression stays in the report, with a note. |
+
+The file is checked strictly: a misspelled setting, an unknown rule code or a value of the wrong type stops the run with exit code 2 and names the problem, so a typo can't silently turn a check off. Reports also show how many findings inline suppressions are hiding.
 
 ---
 

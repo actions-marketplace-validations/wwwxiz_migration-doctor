@@ -24,10 +24,49 @@ public sealed partial class SqlMigrationParser : IMigrationParser
             return false;
         }
 
-        return content.Contains("+goose Up", StringComparison.OrdinalIgnoreCase)
-               || filePath.EndsWith(".up.sql", StringComparison.OrdinalIgnoreCase)
-               || IsMigrationPath(filePath)
+        if (content.Contains("+goose Up", StringComparison.OrdinalIgnoreCase)
+            || filePath.EndsWith(".up.sql", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Schema dumps, seed data and fixtures contain DDL (often `DROP TABLE IF EXISTS`) but are never
+        // applied as incremental migrations. Linting them only produces false positives.
+        if (IsNonMigrationSqlFile(filePath))
+        {
+            return false;
+        }
+
+        return IsMigrationPath(filePath)
                || DdlKeywordRegex().IsMatch(content);
+    }
+
+    private static readonly HashSet<string> NonMigrationFileNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "schema", "structure", "dump", "seed", "seeds", "fixtures"
+    };
+
+    private static readonly string[] NonMigrationFilePrefixes = ["schema_", "schema-", "dump_", "dump-", "seed_", "seed-", "seeds_", "seeds-"];
+
+    private static readonly HashSet<string> NonMigrationDirNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "seed", "seeds", "seeders", "fixtures", "testdata", "test-data", "dumps", "backups", "docker-entrypoint-initdb.d"
+    };
+
+    internal static bool IsNonMigrationSqlFile(string filePath)
+    {
+        var normalized = filePath.Replace('\\', '/');
+        var fileName = Path.GetFileNameWithoutExtension(normalized);
+
+        if (NonMigrationFileNames.Contains(fileName)
+            || fileName.EndsWith(".schema", StringComparison.OrdinalIgnoreCase)
+            || NonMigrationFilePrefixes.Any(p => fileName.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var dirSegments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries).SkipLast(1);
+        return dirSegments.Any(NonMigrationDirNames.Contains);
     }
 
     public MigrationDocument? Parse(string rootDir, string filePath, string content)

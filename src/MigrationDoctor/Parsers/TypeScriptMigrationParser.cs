@@ -89,7 +89,8 @@ public sealed partial class TypeScriptMigrationParser : IMigrationParser
         }
 
         return (content.Contains("MigrationInterface", StringComparison.Ordinal) || content.Contains("queryRunner.", StringComparison.Ordinal))
-               || (content.Contains("knex.schema", StringComparison.Ordinal) && UpFunctionRegex().IsMatch(content));
+               || ((content.Contains("knex.schema", StringComparison.Ordinal) || content.Contains("knex.raw", StringComparison.Ordinal))
+                   && UpFunctionRegex().IsMatch(content));
     }
 
     public MigrationDocument? Parse(string rootDir, string filePath, string content)
@@ -264,6 +265,9 @@ public sealed partial class TypeScriptMigrationParser : IMigrationParser
                 Table: m.Groups[1].Value,
                 Columns: cols,
                 IsUnique: isUnique,
+                // TableIndex has no concurrent option: an index that must not block writes is written as
+                // raw `CREATE INDEX CONCURRENTLY` in queryRunner.query, with the migration's transaction off.
+                IsConcurrent: false,
                 SuppressedRules: SuppressionParser.ExtractLineSuppressions(lines, line)));
         }
 
@@ -407,6 +411,34 @@ public sealed partial class TypeScriptMigrationParser : IMigrationParser
                 LineNumber: line,
                 Table: tableName,
                 Columns: [idx.Groups[1].Value],
+                // The schema builder has no concurrent option; a non-blocking build is knex.raw('CREATE INDEX CONCURRENTLY ...').
+                IsConcurrent: false,
+                SuppressedRules: SuppressionParser.ExtractLineSuppressions(lines, line)));
+        }
+
+        foreach (Match uq in Regex.Matches(body, $@"\.unique\s*\(\s*(?:\[\s*)?{QStr}(?<more>(?:\s*,\s*{QStr})*)"))
+        {
+            var line = GetLineFromOffset(fullContent, bodyOffset + uq.Index);
+            var cols = new List<string> { uq.Groups[1].Value };
+            cols.AddRange(Regex.Matches(uq.Groups["more"].Value, QStr).Select(c => c.Groups[1].Value));
+            operations.Add(new MigrationOperation(
+                Kind: OperationKind.AddUniqueConstraint,
+                LineNumber: line,
+                Table: tableName,
+                Columns: cols,
+                IsUnique: true,
+                ConstraintKind: ConstraintKinds.UniqueConstraint,
+                SuppressedRules: SuppressionParser.ExtractLineSuppressions(lines, line)));
+        }
+
+        foreach (Match dp in Regex.Matches(body, @"\.(?<kind>dropPrimary|dropUnique)\s*\("))
+        {
+            var line = GetLineFromOffset(fullContent, bodyOffset + dp.Index);
+            operations.Add(new MigrationOperation(
+                Kind: OperationKind.DropConstraint,
+                LineNumber: line,
+                Table: tableName,
+                ConstraintKind: dp.Groups["kind"].Value == "dropPrimary" ? ConstraintKinds.PrimaryKey : ConstraintKinds.UniqueConstraint,
                 SuppressedRules: SuppressionParser.ExtractLineSuppressions(lines, line)));
         }
 
