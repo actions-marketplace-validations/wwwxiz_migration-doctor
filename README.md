@@ -200,30 +200,26 @@ Annotate exact migration lines directly on Pull Request diffs:
 
 ### Capability Matrix
 
-What each framework's parser detects. Every cell was checked with a probe migration written in that framework's own API: ✅ means the rule fires on it, ⚠️ means it is reported under a different rule, and ❌ means it is not detected yet. "SQL files" covers Prisma, Drizzle, DbUp / Grate, golang-migrate and Goose `.sql` migrations, plus raw SQL embedded in any framework (`migrationBuilder.Sql`, `Execute.Sql`, `queryRunner.query`, `op.execute`, `RunSQL`, Goose `Exec`).
+What each framework's parser detects. Every cell was checked with a probe migration written in that framework's own API, and the rule fires on all of them. "SQL files" covers Prisma, Drizzle, DbUp / Grate, golang-migrate and Goose `.sql` migrations, plus raw SQL embedded in any framework (`migrationBuilder.Sql`, `Execute.Sql`, `queryRunner.query`, `knex.raw`, `op.execute`, `RunSQL`, Goose `Exec`).
 
 | Rule | EF Core | FluentMigrator | TypeORM | Knex | Alembic | Django | Goose (Go) | SQL files |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | MD001 Drop column | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | MD002 Drop table | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | MD003 `NOT NULL` without default | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| MD004 Rename column | ✅ | ✅ | ✅ | ✅ | ⚠️ ¹ | ✅ | ✅ | ✅ |
-| MD005 Alter column | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ ² | ✅ | ✅ |
-| MD006 Raw `DELETE` / `TRUNCATE` | ✅ | ✅ | ✅ | ❌ ³ | ✅ | ✅ | ✅ | ✅ |
+| MD004 Rename column | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD005 Alter column | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ ¹ | ✅ | ✅ |
+| MD006 Raw `DELETE` / `TRUNCATE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | MD007 FK without index | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| MD008 No rollback | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a ⁴ |
-| MD009 Blocking index build | ✅ | ✅ | ❌ ⁵ | ❌ ⁵ | ✅ | ✅ | ✅ | ✅ |
-| MD010 Drop primary key / unique | ✅ | ✅ | ✅ | ❌ ⁶ | ✅ | ❌ ⁷ | ✅ | ✅ |
-| MD011 Unique on existing table | ✅ | ✅ | ✅ | ❌ ⁶ | ✅ | ❌ ⁷ | ✅ | ✅ |
+| MD008 No rollback | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a ² |
+| MD009 Blocking index build | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD010 Drop primary key / unique | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ ³ | ✅ | ✅ |
+| MD011 Unique on existing table | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | MD012 Backfill with schema change | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-1. Alembic `op.alter_column(..., new_column_name=...)` is reported as MD005 (alter column) rather than MD004.
-2. Django `AlterField` is reported as info, because whether it changes the database depends on the previous field definition; check it with `manage.py sqlmigrate`.
-3. Knex migrations that use only `knex.raw(...)`, with no `knex.schema` call, are not recognised as migrations yet.
-4. Prisma and Drizzle have no down migrations, so there is nothing to check.
-5. TypeORM `queryRunner.createIndex` and Knex `table.index()` are not checked yet; `CREATE INDEX` in `queryRunner.query` / `knex.raw` is.
-6. Knex `table.unique()` and `table.dropPrimary()` are not read yet.
-7. Django `AddConstraint` and `RemoveConstraint` are not read yet.
+1. Django `AlterField` is reported as info, because whether it changes the database depends on the previous field definition; check it with `manage.py sqlmigrate`.
+2. Prisma and Drizzle have no down migrations, so there is nothing to check.
+3. Django `RemoveConstraint` doesn't say what kind of constraint it drops, so the kind is inferred from its name (`uq_`, `_pkey`, `ck_` and so on); check constraints are not flagged.
 
 Parsing method: EF Core and FluentMigrator are read with the Roslyn C# compiler, so formatting, named arguments and chained calls don't matter. The other frameworks are read with patterns over the source, so a table or column name held in a variable is reported without the name. Only MD009 adjusts to the configured `database` today: it is skipped on MySQL and SQLite and gives PostgreSQL- or SQL Server-specific fixes.
 

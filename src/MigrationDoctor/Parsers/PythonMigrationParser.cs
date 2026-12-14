@@ -9,6 +9,10 @@ namespace MigrationDoctor.Parsers;
 /// </summary>
 public sealed partial class PythonMigrationParser : IMigrationParser
 {
+    // Keywords that change a column's definition; existing_* keywords only describe it.
+    [GeneratedRegex(@"\b(?:type_|nullable|server_default)\s*=")]
+    private static partial Regex AlterColumnChangeRegex();
+
     private const string PyStr = @"['""]([^'""]+)['""]";
 
     // `name=value` (but not `a == b`) at the start of an argument marks a keyword argument.
@@ -110,14 +114,33 @@ public sealed partial class PythonMigrationParser : IMigrationParser
                     }
 
                     case "alter_column":
-                        operations.Add(new MigrationOperation(
-                            Kind: OperationKind.AlterColumn,
-                            LineNumber: line,
-                            Table: strArgs.ElementAtOrDefault(0),
-                            Column: strArgs.ElementAtOrDefault(1),
-                            IsNullable: Regex.IsMatch(argsText, @"\bnullable\s*=\s*False\b") ? false : null,
-                            SuppressedRules: suppressed));
+                    {
+                        // `new_column_name=` renames the column; any other keyword changes its definition.
+                        var newName = ExtractNamedPyString(argsText, "new_column_name");
+                        if (newName is not null)
+                        {
+                            operations.Add(new MigrationOperation(
+                                Kind: OperationKind.RenameColumn,
+                                LineNumber: line,
+                                Table: strArgs.ElementAtOrDefault(0),
+                                Column: strArgs.ElementAtOrDefault(1),
+                                NewName: newName,
+                                SuppressedRules: suppressed));
+                        }
+
+                        if (newName is null || AlterColumnChangeRegex().IsMatch(argsText))
+                        {
+                            operations.Add(new MigrationOperation(
+                                Kind: OperationKind.AlterColumn,
+                                LineNumber: line,
+                                Table: strArgs.ElementAtOrDefault(0),
+                                Column: strArgs.ElementAtOrDefault(1),
+                                IsNullable: Regex.IsMatch(argsText, @"\bnullable\s*=\s*False\b") ? false : null,
+                                SuppressedRules: suppressed));
+                        }
+
                         break;
+                    }
 
                     case "rename_table":
                         operations.Add(new MigrationOperation(
@@ -387,6 +410,34 @@ public sealed partial class PythonMigrationParser : IMigrationParser
                         Table: ExtractNamedPyString(argsText, "name"),
                         SuppressedRules: suppressed));
                     break;
+
+                case "AddConstraint" when argsText.Contains("UniqueConstraint(", StringComparison.Ordinal):
+                {
+                    var colsMatch = Regex.Match(argsText, @"fields\s*=\s*[\[\(](?<arr>[^\]\)]+)[\]\)]");
+                    operations.Add(new MigrationOperation(
+                        Kind: OperationKind.AddUniqueConstraint,
+                        LineNumber: line,
+                        Table: ExtractNamedPyString(argsText, "model_name"),
+                        Columns: colsMatch.Success ? ExtractQuotedStrings(colsMatch.Groups["arr"].Value) : [],
+                        IsUnique: true,
+                        ConstraintKind: ConstraintKinds.UniqueConstraint,
+                        SuppressedRules: suppressed));
+                    break;
+                }
+
+                case "RemoveConstraint":
+                {
+                    // The constraint's definition lives in an earlier migration, so its kind is inferred from its name.
+                    var name = ExtractNamedPyString(argsText, "name");
+                    operations.Add(new MigrationOperation(
+                        Kind: OperationKind.DropConstraint,
+                        LineNumber: line,
+                        Table: ExtractNamedPyString(argsText, "model_name"),
+                        Column: name,
+                        ConstraintKind: ConstraintKinds.FromName(name),
+                        SuppressedRules: suppressed));
+                    break;
+                }
 
                 case "AddIndex":
                 case "AddIndexConcurrently":
