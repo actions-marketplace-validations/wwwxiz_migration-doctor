@@ -30,7 +30,9 @@ jobs:
       - name: Pack .NET Global Tool
         run: dotnet pack src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release
 
-      - name: Verify repo root & safe sample migration pass --strict
+      - name: Verify repo root scans cleanly & safe sample migration passes --strict
         run: |
-          dotnet run --project src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release -- check . --strict
+          # The repo root has no migrations of its own (samples/ is ignored in .migrationdoctor.json),
+          # and --strict fails an empty scan by design, so the root smoke test runs without --strict.
+          dotnet run --project src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release -- check .
           dotnet run --project src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release -- check ./samples/safe-migrations --format markdown --strict | tee -a "$GITHUB_STEP_SUMMARY"
