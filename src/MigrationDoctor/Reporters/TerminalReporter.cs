@@ -12,11 +12,16 @@ public static class TerminalReporter
     {
         var output = console ?? AnsiConsole.Console;
 
+        var noChangedMigrations = report.NothingScanned && !string.IsNullOrWhiteSpace(report.SinceGitRef);
         var statusBadge = report.ErrorCount > 0
             ? "[bold red]HIGH DOWNTIME RISK[/]"
             : report.WarningCount > 0
                 ? "[bold yellow]REVIEW REQUIRED[/]"
-                : "[bold green]ZERO-DOWNTIME SAFE[/]";
+                : noChangedMigrations
+                    ? "[bold green]NO MIGRATION CHANGES[/]"
+                    : report.NothingScanned
+                        ? "[bold yellow]NO MIGRATIONS FOUND[/]"
+                        : "[bold green]ZERO-DOWNTIME SAFE[/]";
 
         var frameworks = report.FrameworksDetected.Count > 0
             ? string.Join(", ", report.FrameworksDetected)
@@ -36,10 +41,27 @@ public static class TerminalReporter
         var panel = new Panel(grid)
             .Header("[bold cyan] MigrationDoctor Report [/]")
             .Border(BoxBorder.Rounded)
-            .BorderColor(report.ErrorCount > 0 ? Color.Red : report.WarningCount > 0 ? Color.Yellow : Color.Green);
+            .BorderColor(report.ErrorCount > 0
+                ? Color.Red
+                : report.WarningCount > 0 || (report.NothingScanned && !noChangedMigrations)
+                    ? Color.Yellow
+                    : Color.Green);
 
         output.Write(panel);
         output.WriteLine();
+
+        if (noChangedMigrations)
+        {
+            output.MarkupLine($"[green]No migration files changed since {Markup.Escape(report.SinceGitRef!)}. Nothing to check.[/]");
+            return;
+        }
+
+        if (report.NothingScanned)
+        {
+            output.MarkupLine("[bold yellow]No migration files were found, so nothing was checked.[/]");
+            output.MarkupLine("[yellow]Check the target path, --filter, and ignorePaths in .migrationdoctor.json. Run `migration-doctor list-frameworks` to see what is detected.[/]");
+            return;
+        }
 
         if (report.Hazards.Count == 0)
         {

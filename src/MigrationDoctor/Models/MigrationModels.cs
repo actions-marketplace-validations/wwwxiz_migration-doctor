@@ -94,6 +94,15 @@ public sealed record MigrationReport(
     public int ErrorCount => Hazards.Count(h => h.Severity == HazardSeverity.Error);
     public int WarningCount => Hazards.Count(h => h.Severity == HazardSeverity.Warning);
     public int InfoCount => Hazards.Count(h => h.Severity == HazardSeverity.Info);
+
+    /// <summary>
+    /// The git ref used with <c>--since-ref</c>, if any. When set, scanning zero files is expected
+    /// (the change touched no migrations); when unset, zero files usually means a wrong path or filter.
+    /// </summary>
+    public string? SinceGitRef { get; init; }
+
+    /// <summary>True when nothing was scanned, so the report cannot claim the migrations are safe.</summary>
+    public bool NothingScanned => FilesScanned == 0;
 }
 
 /// <summary>

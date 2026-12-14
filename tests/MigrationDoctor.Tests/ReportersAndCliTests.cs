@@ -95,6 +95,74 @@ public sealed class ReportersAndCliTests : IDisposable
         Assert.Contains("samples", loaded.IgnorePaths);
     }
 
+    private static MigrationReport EmptyReport(string? sinceRef = null) =>
+        new MigrationReport(
+            RootDirectory: "/repo",
+            TimestampUtc: DateTimeOffset.UtcNow,
+            FilesScanned: 0,
+            TotalOperations: 0,
+            FrameworksDetected: [],
+            Hazards: []) { SinceGitRef = sinceRef };
+
+    [Fact]
+    public void EmptyScan_WithoutSinceRef_IsNotReportedAsSafe()
+    {
+        var report = EmptyReport();
+
+        var md = MarkdownReporter.Format(report);
+        Assert.Contains("No Migrations Found", md);
+        Assert.Contains("nothing was checked", md);
+        Assert.DoesNotContain("Safe to deploy", md);
+        Assert.DoesNotContain("Zero-Downtime Safe", md);
+
+        var writer = new StringWriter();
+        var console = Spectre.Console.AnsiConsole.Create(new Spectre.Console.AnsiConsoleSettings
+        {
+            Ansi = Spectre.Console.AnsiSupport.No,
+            ColorSystem = Spectre.Console.ColorSystemSupport.NoColors,
+            Out = new Spectre.Console.AnsiConsoleOutput(writer)
+        });
+        TerminalReporter.Render(report, console);
+        var terminalText = writer.ToString();
+        Assert.Contains("NO MIGRATIONS FOUND", terminalText);
+        Assert.DoesNotContain("Safe to deploy", terminalText);
+
+        Assert.Equal(0, ExitCodePolicy.For(report, strict: false));
+        Assert.Equal(1, ExitCodePolicy.For(report, strict: true));
+    }
+
+    [Fact]
+    public void EmptyScan_WithSinceRef_MeansNoMigrationChangesAndPassesStrict()
+    {
+        var report = EmptyReport("origin/main");
+
+        var md = MarkdownReporter.Format(report);
+        Assert.Contains("No Migration Changes", md);
+        Assert.Contains("origin/main", md);
+        Assert.DoesNotContain("Safe to deploy", md);
+
+        Assert.Equal(0, ExitCodePolicy.For(report, strict: true));
+    }
+
+    [Fact]
+    public void MigrationDiscovery_SkipsSchemaDumpsAndSeedFiles()
+    {
+        var migration = Path.Combine(_tempRoot, "db", "migrations", "001_drop.sql");
+        var schemaDump = Path.Combine(_tempRoot, "db", "schema.sql");
+        var seed = Path.Combine(_tempRoot, "db", "seeds", "users.sql");
+        Directory.CreateDirectory(Path.GetDirectoryName(migration)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(seed)!);
+
+        File.WriteAllText(migration, "ALTER TABLE users DROP COLUMN legacy;");
+        File.WriteAllText(schemaDump, "DROP TABLE IF EXISTS users;\nCREATE TABLE users (id int primary key);");
+        File.WriteAllText(seed, "TRUNCATE users;\nINSERT INTO users VALUES (1);");
+
+        var (_, docs) = new MigrationDiscovery().DiscoverAndParse(_tempRoot);
+
+        var only = Assert.Single(docs);
+        Assert.Equal("001_drop", only.MigrationName);
+    }
+
     [Fact]
     public void SarifAndMarkdownReporters_IncludeExactLineNumbers()
     {

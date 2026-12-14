@@ -54,6 +54,9 @@ internal static partial class SqlStatementExtractor
     [GeneratedRegex(@"^\s*TRUNCATE\s+(?:TABLE\s+)?", RegexOptions.IgnoreCase)]
     private static partial Regex TruncateRegex();
 
+    [GeneratedRegex($@"^(?<head>\s*ALTER\s+TABLE\s+(?:ONLY\s+)?{Ident})\s+(?<actions>[\s\S]+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex AlterTableHeadRegex();
+
     public static void ExtractFromSqlDocument(
         string[] fullFileLines,
         int startOneBasedLine,
@@ -103,6 +106,18 @@ internal static partial class SqlStatementExtractor
         List<MigrationOperation> operations,
         bool embeddedInCode)
     {
+        // `ALTER TABLE t DROP COLUMN a, ADD COLUMN b ...` (Prisma, Drizzle, MySQL) carries several actions in one
+        // statement. Analyze each clause as its own `ALTER TABLE t <clause>` so none is silently skipped.
+        if (!embeddedInCode && TrySplitAlterTableClauses(sql, out var clauses))
+        {
+            foreach (var clause in clauses)
+            {
+                ParseSingleStatement(clause, lineNumber, suppressed, operations, embeddedInCode);
+            }
+
+            return;
+        }
+
         // Always extract CreateIndex & DataBackfill even when embedded in code so MD009, MD011, MD012 work on .Sql(...)!
         var idxMatch = CreateIndexRegex().Match(sql);
         if (idxMatch.Success)
@@ -381,6 +396,75 @@ internal static partial class SqlStatementExtractor
         {
             yield return (sb.ToString().Trim(), stmtStartLine < 0 ? startOneBasedLine : stmtStartLine);
         }
+    }
+
+    /// <summary>
+    /// Splits a multi-action <c>ALTER TABLE</c> on top-level commas (ignoring commas inside parentheses,
+    /// such as <c>NUMERIC(10,2)</c> or key column lists, and inside quotes) into one statement per action.
+    /// Returns false for single-action statements.
+    /// </summary>
+    internal static bool TrySplitAlterTableClauses(string sql, out List<string> clauses)
+    {
+        clauses = [];
+        var match = AlterTableHeadRegex().Match(sql);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var head = match.Groups["head"].Value.Trim();
+        var actions = match.Groups["actions"].Value;
+        var parts = new List<string>();
+        var sb = new StringBuilder();
+        var depth = 0;
+        char? quote = null;
+
+        foreach (var ch in actions)
+        {
+            if (quote is not null)
+            {
+                if (ch == quote || (quote == '[' && ch == ']'))
+                {
+                    quote = null;
+                }
+
+                sb.Append(ch);
+                continue;
+            }
+
+            switch (ch)
+            {
+                case '\'' or '"' or '`' or '[':
+                    quote = ch;
+                    sb.Append(ch);
+                    break;
+                case '(':
+                    depth++;
+                    sb.Append(ch);
+                    break;
+                case ')':
+                    depth = Math.Max(0, depth - 1);
+                    sb.Append(ch);
+                    break;
+                case ',' when depth == 0:
+                    parts.Add(sb.ToString());
+                    sb.Clear();
+                    break;
+                default:
+                    sb.Append(ch);
+                    break;
+            }
+        }
+
+        parts.Add(sb.ToString());
+        var nonEmpty = parts.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        if (nonEmpty.Count < 2)
+        {
+            return false;
+        }
+
+        clauses = nonEmpty.Select(p => $"{head} {p.Trim()}").ToList();
+        return true;
     }
 
     private static string StripLineComments(string line, ref bool inBlockComment)

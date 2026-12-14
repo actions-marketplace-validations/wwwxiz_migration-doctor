@@ -5,6 +5,13 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] - 2026-12-14
+
+### Fixed
+- **Empty scans are no longer reported as safe.** When no migration files are found, the report now says "No Migrations Found / nothing was checked" instead of "Zero-Downtime Safe … Safe to deploy!", and `--strict` exits with code 1 so a wrong `path` or `filter` can't produce a green CI check. With `--since-ref`, an empty scan is reported as "No Migration Changes" and still passes.
+- **Multi-clause `ALTER TABLE` statements are fully analyzed.** Statements such as Prisma's `ALTER TABLE "User" DROP COLUMN "name", ADD COLUMN "role" TEXT NOT NULL;` previously only had their first action checked; each comma-separated action is now analyzed (commas inside parentheses and quotes are respected).
+- **Schema dumps, seed data and fixtures are no longer linted as migrations.** `.sql` files such as `schema.sql`, `structure.sql`, `*.schema.sql`, `schema_*/dump_*/seed_*` files and files under `seeds/`, `fixtures/`, `testdata/`, `dumps/`, `backups/` or `docker-entrypoint-initdb.d/` are skipped (Goose and `*.up.sql` files are always checked).
+
 ## [2.0.1] - 2026-12-14
 
 ### Fixed

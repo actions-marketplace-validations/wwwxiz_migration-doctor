@@ -44,7 +44,7 @@ try
     var (rootDir, documents) = discovery.DiscoverAndParse(options.TargetPath, config, options.SinceGitRef, options.Filter);
 
     var engine = new MigrationRuleEngine();
-    var report = engine.Analyze(rootDir, documents, config);
+    var report = engine.Analyze(rootDir, documents, config) with { SinceGitRef = options.SinceGitRef };
 
     switch (options.Format)
     {
@@ -62,17 +62,7 @@ try
             break;
     }
 
-    if (report.ErrorCount > 0)
-    {
-        return 1;
-    }
-
-    if (options.Strict && report.WarningCount > 0)
-    {
-        return 1;
-    }
-
-    return 0;
+    return ExitCodePolicy.For(report, options.Strict);
 }
 catch (FileNotFoundException ex)
 {
