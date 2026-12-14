@@ -70,6 +70,21 @@ public sealed class ReportersAndCliTests : IDisposable
     }
 
     [Fact]
+    public void MigrationDiscovery_GracefullySkipsExclusivelyLockedFiles()
+    {
+        var validSql = Path.Combine(_tempRoot, "001_valid.sql");
+        var lockedSql = Path.Combine(_tempRoot, "002_locked.sql");
+        File.WriteAllText(validSql, "ALTER TABLE users DROP COLUMN old_col;");
+        File.WriteAllText(lockedSql, "ALTER TABLE users DROP COLUMN other_col;");
+
+        using var exclusiveLock = new FileStream(lockedSql, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var (_, docs) = new MigrationDiscovery().DiscoverAndParse(_tempRoot);
+        var onlyReadable = Assert.Single(docs);
+        Assert.Equal("001_valid", onlyReadable.MigrationName);
+    }
+
+    [Fact]
     public void ConfigLoader_CreatesAndLoadsStarterConfig()
     {
         var created = ConfigLoader.WriteStarterConfig(_tempRoot, out var path);

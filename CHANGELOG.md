@@ -5,6 +5,11 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-14
+
+### Fixed
+- Resilient directory & file scanning (`IgnoreInaccessible = true`, skipping OS reparse points/junctions and locked files) so restricted system/container folders never crash `migration-doctor check` with `UnauthorizedAccessException`.
+
 ## [2.0.0] - 2026-12-12
 
 ### Added
