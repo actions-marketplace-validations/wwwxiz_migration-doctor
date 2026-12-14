@@ -5,7 +5,7 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.4.0] - 2026-12-14
 
 ### Added
 - `rules` config setting: a level per rule (`off`, `info`, `warning`, `error`). `off` is the same as `ignoreRules`; findings lowered to `warning` still fail under `--strict`. Unknown codes or levels, and a rule both ignored and given a level, are config errors.
