@@ -21,6 +21,62 @@ public enum OperationKind
 }
 
 /// <summary>
+/// Normalized <see cref="MigrationOperation.ConstraintKind"/> values, plus inference of the kind
+/// from common constraint naming conventions when the migration doesn't state it.
+/// </summary>
+public static class ConstraintKinds
+{
+    public const string PrimaryKey = "PrimaryKey";
+    public const string UniqueConstraint = "UniqueConstraint";
+    public const string ForeignKey = "ForeignKey";
+    public const string Check = "Check";
+    public const string Default = "Default";
+    public const string Constraint = "Constraint";
+
+    /// <summary>
+    /// Infers a constraint kind from its name: Postgres defaults (<c>t_col_fkey</c>, <c>t_pkey</c>, <c>t_col_key</c>,
+    /// <c>t_col_check</c>), EF Core / SQL Server prefixes (<c>FK_</c>, <c>PK_</c>, <c>UQ_</c>/<c>AK_</c>, <c>CK_</c>, <c>DF_</c>)
+    /// and Alembic/Rails style prefixes (<c>fk_</c>, <c>uq_</c>, <c>ck_</c>).
+    /// </summary>
+    public static string FromName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Constraint;
+        }
+
+        var n = name.Trim().Trim('"', '[', ']', '`').ToLowerInvariant();
+
+        if (n.StartsWith("fk_") || n.StartsWith("fk-") || System.Text.RegularExpressions.Regex.IsMatch(n, @"_(fkey\d*|fk)$"))
+        {
+            return ForeignKey;
+        }
+
+        if (n.StartsWith("pk_") || n.StartsWith("pk-") || n.EndsWith("_pkey"))
+        {
+            return PrimaryKey;
+        }
+
+        if (n.StartsWith("df_") || n.EndsWith("_default"))
+        {
+            return Default;
+        }
+
+        if (n.StartsWith("ck_") || n.StartsWith("chk_") || n.EndsWith("_check"))
+        {
+            return Check;
+        }
+
+        if (n.StartsWith("uq_") || n.StartsWith("ak_") || n.StartsWith("uk_") || n.EndsWith("_key") || n.EndsWith("_unique") || n.EndsWith("_uniq"))
+        {
+            return UniqueConstraint;
+        }
+
+        return Constraint;
+    }
+}
+
+/// <summary>
 /// Severity level for a zero-downtime or migration safety hazard.
 /// </summary>
 public enum HazardSeverity
@@ -35,6 +91,10 @@ public enum HazardSeverity
 /// across C# (EF Core, FluentMigrator), SQL (DbUp, Prisma, Drizzle, Goose, golang-migrate),
 /// TypeScript (TypeORM, Knex), Python (Alembic, Django), and Go (Goose).
 /// </summary>
+/// <param name="RequiresPriorState">
+/// True when the operation states only the column's new definition (e.g. Django <c>AlterField</c>), so whether it
+/// changes the database at all depends on the previous model state, which a static scan can't see.
+/// </param>
 public sealed record MigrationOperation(
     OperationKind Kind,
     int LineNumber,
@@ -50,7 +110,8 @@ public sealed record MigrationOperation(
     bool IsUnique = false,
     bool? IsConcurrent = null,
     string? ConstraintKind = null,
-    IReadOnlySet<string>? SuppressedRules = null);
+    IReadOnlySet<string>? SuppressedRules = null,
+    bool RequiresPriorState = false);
 
 /// <summary>
 /// Normalized representation of one parsed migration file.

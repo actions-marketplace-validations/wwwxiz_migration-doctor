@@ -11,6 +11,10 @@ public sealed partial class PythonMigrationParser : IMigrationParser
 {
     private const string PyStr = @"['""]([^'""]+)['""]";
 
+    // `name=value` (but not `a == b`) at the start of an argument marks a keyword argument.
+    [GeneratedRegex(@"^[A-Za-z_]\w*\s*=(?!=)")]
+    private static partial Regex KeywordArgRegex();
+
     public string Language => "Python";
     public string Framework => "Alembic / Django";
     public IReadOnlyList<string> SupportedExtensions => [".py"];
@@ -63,11 +67,10 @@ public sealed partial class PythonMigrationParser : IMigrationParser
         var operations = new List<MigrationOperation>();
         if (!string.IsNullOrWhiteSpace(upgradeBody))
         {
-            foreach (var (callName, argsText, callOffset) in FindPrefixedCalls(upgradeBody, "op."))
+            foreach (var (callName, argsText, callOffset, strArgs) in EnumerateAlembicCalls(upgradeBody))
             {
                 var line = TypeScriptMigrationParser.GetLineFromOffset(content, upgradeOffset + callOffset);
                 var suppressed = SuppressionParser.ExtractLineSuppressions(lines, line);
-                var strArgs = ExtractTopLevelPositionalStrings(argsText);
 
                 switch (callName)
                 {
@@ -200,14 +203,29 @@ public sealed partial class PythonMigrationParser : IMigrationParser
                     }
 
                     case "drop_constraint":
+                    {
+                        var constraintName = strArgs.ElementAtOrDefault(0);
+                        var typeArg = Regex.Match(argsText, $@"\btype_\s*=\s*{PyStr}");
+                        var kind = typeArg.Success
+                            ? typeArg.Groups[1].Value.ToLowerInvariant() switch
+                            {
+                                "foreignkey" => ConstraintKinds.ForeignKey,
+                                "primary" => ConstraintKinds.PrimaryKey,
+                                "unique" => ConstraintKinds.UniqueConstraint,
+                                "check" => ConstraintKinds.Check,
+                                _ => ConstraintKinds.FromName(constraintName)
+                            }
+                            : ConstraintKinds.FromName(constraintName);
+
                         operations.Add(new MigrationOperation(
                             Kind: OperationKind.DropConstraint,
                             LineNumber: line,
                             Table: strArgs.ElementAtOrDefault(1),
-                            Column: strArgs.ElementAtOrDefault(0),
-                            ConstraintKind: "Constraint",
+                            Column: constraintName,
+                            ConstraintKind: kind,
                             SuppressedRules: suppressed));
                         break;
+                    }
 
                     case "execute":
                     {
@@ -278,6 +296,12 @@ public sealed partial class PythonMigrationParser : IMigrationParser
 
                 case "AddField":
                 {
+                    // A ManyToManyField creates a separate join table, not a column on this model's table.
+                    if (IsManyToManyField(argsText))
+                    {
+                        break;
+                    }
+
                     var table = ExtractNamedPyString(argsText, "model_name");
                     var col = ExtractNamedPyString(argsText, "name");
                     var isNullable = Regex.IsMatch(argsText, @"\bnull\s*=\s*True\b");
@@ -319,12 +343,21 @@ public sealed partial class PythonMigrationParser : IMigrationParser
                 }
 
                 case "AlterField":
+                    // A ManyToManyField has no column; altering it never rewrites the model's table.
+                    if (IsManyToManyField(argsText))
+                    {
+                        break;
+                    }
+
+                    // AlterField restates the whole field, so a change to `choices`, `help_text`, `verbose_name`
+                    // or `validators` (no SQL at all) looks the same as a real type change.
                     operations.Add(new MigrationOperation(
                         Kind: OperationKind.AlterColumn,
                         LineNumber: line,
                         Table: ExtractNamedPyString(argsText, "model_name"),
                         Column: ExtractNamedPyString(argsText, "name"),
-                        SuppressedRules: suppressed));
+                        SuppressedRules: suppressed,
+                        RequiresPriorState: true));
                     break;
 
                 case "RenameField":
@@ -446,9 +479,68 @@ public sealed partial class PythonMigrationParser : IMigrationParser
         return (content[bodyStartIdx..endOffset], bodyStartIdx, defLine);
     }
 
+    [GeneratedRegex($@"with\s+op\.batch_alter_table\s*\(\s*(?:{PyStr})?[^:]*?\)\s+as\s+(?<alias>[A-Za-z_]\w*)\s*:")]
+    private static partial Regex BatchAlterTableRegex();
+
+    // Where the table name sits among positional arguments of the regular `op.*` call. Batch-mode calls
+    // (`batch_op.*`) leave it out, because the table comes from the enclosing `op.batch_alter_table(...)`.
+    private static int? TableArgIndex(string callName) => callName switch
+    {
+        "drop_column" or "add_column" or "alter_column" => 0,
+        "create_index" or "drop_index" or "create_unique_constraint" or "drop_constraint" or "create_foreign_key" => 1,
+        _ => null
+    };
+
+    /// <summary>
+    /// Yields Alembic operations in source order: direct <c>op.*</c> calls, and calls made on the alias of a
+    /// <c>with op.batch_alter_table("t") as batch_op:</c> block with the block's table inserted as an argument.
+    /// </summary>
+    private static IEnumerable<(string CallName, string ArgsText, int Offset, List<string?> StrArgs)> EnumerateAlembicCalls(string body)
+    {
+        var calls = FindPrefixedCalls(body, "op.")
+            .Where(c => c.CallName != "batch_alter_table")
+            .Select(c => (c.CallName, c.ArgsText, c.Offset, ExtractTopLevelPositionalStrings(c.ArgsText)))
+            .ToList();
+
+        var batchBlocks = BatchAlterTableRegex().Matches(body)
+            .Select(m => (m.Index, Alias: m.Groups["alias"].Value, Table: m.Groups[1].Success ? m.Groups[1].Value : null))
+            .ToList();
+
+        foreach (var alias in batchBlocks.Select(b => b.Alias).Distinct())
+        {
+            foreach (var (callName, argsText, offset) in FindPrefixedCalls(body, alias + "."))
+            {
+                var tableIndex = TableArgIndex(callName);
+                if (tableIndex is null)
+                {
+                    continue;
+                }
+
+                // The call belongs to the closest preceding block that uses this alias.
+                var block = batchBlocks.LastOrDefault(b => b.Alias == alias && b.Index < offset);
+                if (block.Alias is null)
+                {
+                    continue;
+                }
+
+                var strArgs = ExtractTopLevelPositionalStrings(argsText);
+                while (strArgs.Count < tableIndex.Value)
+                {
+                    strArgs.Add(null);
+                }
+
+                strArgs.Insert(tableIndex.Value, block.Table);
+                calls.Add((callName, argsText, offset, strArgs));
+            }
+        }
+
+        return calls.OrderBy(c => c.Item3);
+    }
+
     private static IEnumerable<(string CallName, string ArgsText, int Offset)> FindPrefixedCalls(string source, string prefix)
     {
-        var pattern = new Regex(Regex.Escape(prefix) + @"(?<name>[A-Za-z0-9_]+)\s*\(");
+        // The prefix must start a name: `op.` must not match inside `batch_op.`.
+        var pattern = new Regex(@"(?<![A-Za-z0-9_])" + Regex.Escape(prefix) + @"(?<name>[A-Za-z0-9_]+)\s*\(");
         foreach (Match m in pattern.Matches(source))
         {
             var openParen = m.Index + m.Length - 1;
@@ -505,27 +597,54 @@ public sealed partial class PythonMigrationParser : IMigrationParser
         return text.Length;
     }
 
-    private static List<string> ExtractTopLevelPositionalStrings(string argsText)
+    /// <summary>
+    /// Returns the top-level positional arguments in order, keeping their positions: a string literal (or
+    /// Alembic's <c>op.f("name")</c> naming wrapper) yields its value, and any other argument (<c>None</c>,
+    /// <c>sa.Column(...)</c>, a variable) yields <c>null</c>. Keyword arguments are skipped.
+    /// </summary>
+    internal static List<string?> ExtractTopLevelPositionalStrings(string argsText)
     {
-        var list = new List<string>();
+        var list = new List<string?>();
         var depth = 0;
         var start = 0;
+        char? quote = null;
 
         for (var i = 0; i <= argsText.Length; i++)
         {
-            if (i == argsText.Length || (argsText[i] == ',' && depth == 0))
+            if (i < argsText.Length && quote is not null)
             {
-                var segment = argsText[start..i].Trim();
-                if (!segment.Contains('=') && Regex.Match(segment, $@"^{PyStr}$") is { Success: true } sm)
+                if (argsText[i] == '\\')
                 {
-                    list.Add(sm.Groups[1].Value);
+                    i++;
+                }
+                else if (argsText[i] == quote)
+                {
+                    quote = null;
                 }
 
-                start = i + 1;
                 continue;
             }
 
-            if (argsText[i] is '(' or '[' or '{')
+            if (i == argsText.Length || (argsText[i] == ',' && depth == 0))
+            {
+                var segment = argsText[start..i].Trim();
+                start = i + 1;
+
+                if (segment.Length == 0 || KeywordArgRegex().IsMatch(segment))
+                {
+                    continue;
+                }
+
+                var sm = Regex.Match(segment, $@"^(?:op\.f\s*\(\s*)?{PyStr}\s*\)?$");
+                list.Add(sm.Success ? sm.Groups[1].Value : null);
+                continue;
+            }
+
+            if (argsText[i] is '"' or '\'')
+            {
+                quote = argsText[i];
+            }
+            else if (argsText[i] is '(' or '[' or '{')
             {
                 depth++;
             }
@@ -537,6 +656,9 @@ public sealed partial class PythonMigrationParser : IMigrationParser
 
         return list;
     }
+
+    private static bool IsManyToManyField(string argsText)
+        => Regex.IsMatch(argsText, @"\bfield\s*=\s*(?:models\.)?ManyToManyField\s*\(");
 
     private static string? ExtractNamedPyString(string argsText, string paramName)
     {

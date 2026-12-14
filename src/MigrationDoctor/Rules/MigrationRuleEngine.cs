@@ -45,6 +45,7 @@ public sealed class MigrationRuleEngine
 
         var hazards = documents
             .SelectMany(doc => activeRules.SelectMany(rule => rule.Evaluate(doc)))
+            .Distinct() // records compare by value: an identical finding repeated is pure noise
             .OrderByDescending(h => h.Severity)
             .ThenBy(h => h.FilePath, StringComparer.OrdinalIgnoreCase)
             .ThenBy(h => h.LineNumber)

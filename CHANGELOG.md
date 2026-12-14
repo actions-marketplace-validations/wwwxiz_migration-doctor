@@ -5,6 +5,20 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.3] - 2026-12-14
+
+False-positive fixes found by running MigrationDoctor against the migration histories of Saleor (Django), Apache Superset (Alembic), Documenso (Prisma), Bitwarden (EF Core + DbUp SQL), Mattermost (golang-migrate) and dotnet/eShop (EF Core). Across those repos, errors dropped from 806 to 672 and warnings from 2,074 to 1,044.
+
+### Fixed
+- **MD010 no longer flags dropping foreign-key, CHECK or DEFAULT constraints**, which only relax the schema (ORMs routinely drop and re-create FKs). The constraint kind comes from Alembic's `type_=` or from common naming conventions (`*_fkey`, `FK_*`, `*_pkey`, `PK_*`, `*_key`, `UQ_*`, `DF_*`, `CK_*`). Primary key, unique and unrecognised constraints are still flagged.
+- **Django `AlterField` is reported as Info (MD005)** with a pointer to `manage.py sqlmigrate`: it restates the whole field, so a `choices`/`help_text` change (no SQL) looks identical to a type change.
+- **MD003 and MD005 skip tables created in the same migration**, which are still empty.
+- **Django `ManyToManyField` is no longer treated as a column** (it creates a join table), removing false MD003 errors.
+- **Alembic table names are read correctly** when the first argument is `op.f("...")` or `None`, and inside `with op.batch_alter_table("t") as batch_op:` blocks. `op.` no longer matches inside `batch_op.`.
+- **`ADD COLUMN IF NOT EXISTS` and `ALTER TABLE IF EXISTS`** no longer produce a column named `IF`.
+- **Multi-clause `ALTER TABLE` findings point at each clause's own line**, and repeated `ALTER COLUMN` clauses on one column are reported once.
+- Identical findings are reported only once.
+
 ## [2.0.2] - 2026-12-14
 
 ### Fixed

@@ -80,9 +80,12 @@ public sealed class NonNullableAddColumnWithoutDefaultRule : IMigrationRule
 
     public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
     {
+        var newlyCreatedTables = NewTables.In(document);
+
         foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.AddColumn))
         {
-            if (RuleSuppression.IsSuppressed(Code, op, document))
+            // A table created earlier in this same migration is still empty, so NOT NULL can't fail on it.
+            if (RuleSuppression.IsSuppressed(Code, op, document) || NewTables.Contains(newlyCreatedTables, op.Table))
             {
                 continue;
             }
@@ -160,14 +163,29 @@ public sealed class LockingAlterColumnRule : IMigrationRule
 
     public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
     {
+        var newlyCreatedTables = NewTables.In(document);
+
         foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.AlterColumn))
         {
-            if (RuleSuppression.IsSuppressed(Code, op, document))
+            if (RuleSuppression.IsSuppressed(Code, op, document) || NewTables.Contains(newlyCreatedTables, op.Table))
             {
                 continue;
             }
 
             var target = DestructiveColumnDropRule.FormatTableCol(op.Table, op.Column);
+
+            if (op.RequiresPriorState)
+            {
+                yield return new MigrationHazard(
+                    Code: Code,
+                    Title: $"AlterField on {target} (verify generated SQL)",
+                    Severity: HazardSeverity.Info,
+                    FilePath: document.RelativePath,
+                    LineNumber: op.LineNumber,
+                    Message: $"This migration restates the definition of {target}. It is a no-op in the database if only choices, help_text, verbose_name or validators changed, but a type, length or NOT NULL change can rewrite or lock the table.",
+                    ExpandContractFix: "Check the generated SQL (Django: `python manage.py sqlmigrate <app> <migration>`). If it alters the column type or nullability on a large table, add a new column, backfill in batches, and swap.");
+                continue;
+            }
             var extra = op.IsNullable == false && !op.HasDefaultValue
                 ? " Tightening to NOT NULL scans the full table and fails if any NULL row remains."
                 : " Changing column type/precision can trigger an exclusive table rewrite lock on large tables.";
@@ -381,6 +399,13 @@ public sealed class DestructiveConstraintDropRule : IMigrationRule
                 continue;
             }
 
+            // Dropping a foreign key, CHECK or DEFAULT constraint only relaxes the schema: running app code
+            // keeps working. ORMs (Prisma, EF Core, Alembic) also routinely drop and re-create FKs.
+            if (op.ConstraintKind is ConstraintKinds.ForeignKey or ConstraintKinds.Check or ConstraintKinds.Default)
+            {
+                continue;
+            }
+
             var kindLabel = string.IsNullOrWhiteSpace(op.ConstraintKind) ? "constraint" : op.ConstraintKind;
             var target = !string.IsNullOrWhiteSpace(op.Table) ? $" on '{op.Table}'" : string.Empty;
 
@@ -484,6 +509,22 @@ public sealed class MixedDdlAndDataBackfillRule : IMigrationRule
             Message: "Combining ALTER TABLE schema changes with data backfill (INSERT/UPDATE/DELETE) inside one transactional migration holds exclusive DDL locks until the entire backfill finishes.",
             ExpandContractFix: "Split into two steps: Migration 1 applies fast schema DDL only; Step 2 backfills data in small batched transactions outside the DDL lock.");
     }
+}
+
+/// <summary>
+/// Tables created in the same migration are empty and unused by running app code, so changes to them
+/// are safe for zero-downtime deploys.
+/// </summary>
+internal static class NewTables
+{
+    public static HashSet<string> In(MigrationDocument document) =>
+        document.Operations
+            .Where(o => o.Kind == OperationKind.CreateTable && !string.IsNullOrWhiteSpace(o.Table))
+            .Select(o => o.Table!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    public static bool Contains(HashSet<string> newTables, string? table)
+        => !string.IsNullOrWhiteSpace(table) && newTables.Contains(table);
 }
 
 internal static class RuleSuppression

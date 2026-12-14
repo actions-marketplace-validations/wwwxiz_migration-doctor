@@ -177,4 +177,106 @@ public sealed class TypeScriptPythonGoParsersTests
         Assert.Contains(report.Hazards, h => h.Code == "MD003");
         Assert.Contains(report.Hazards, h => h.Code == "MD008");
     }
+
+    [Fact]
+    public void PythonParser_Alembic_KeepsTablePositionWithOpFAndNoneNames()
+    {
+        var parser = new PythonMigrationParser();
+        const string py = """
+            from alembic import op
+            import sqlalchemy as sa
+
+            def upgrade():
+                op.create_table("query", sa.Column("id", sa.Integer(), nullable=False))
+                op.create_index(op.f("ix_query_user_id"), "query", ["user_id"], unique=False)
+                op.create_unique_constraint(None, "query", ["client_id"])
+                op.create_index(op.f("ix_dashboards_slug"), "dashboards", ["slug"], unique=False)
+                op.drop_constraint(None, "columns", type_="foreignkey")
+                op.drop_constraint("tables_pkey", "tables", type_="primary")
+
+            def downgrade():
+                op.drop_table("query")
+            """;
+
+        var doc = parser.Parse("/repo", "/repo/alembic/versions/abc_query.py", py)!;
+        var report = _engine.Analyze("/repo", [doc]);
+
+        // The index and unique constraint on the new "query" table are not flagged...
+        Assert.DoesNotContain(report.Hazards, h => h.Title.Contains("'query'"));
+        // ...but the index on the existing "dashboards" table is, with its table name.
+        Assert.Single(report.Hazards, h => h.Code == "MD009" && h.Title.Contains("'dashboards'"));
+        // Dropping a foreign key is not destructive; dropping a primary key is.
+        var md010 = Assert.Single(report.Hazards, h => h.Code == "MD010");
+        Assert.Contains("PrimaryKey on 'tables'", md010.Title);
+    }
+
+    [Fact]
+    public void PythonParser_Django_IgnoresManyToManyAndNewModelsAndDowngradesAlterField()
+    {
+        var parser = new PythonMigrationParser();
+        const string py = """
+            from django.db import migrations, models
+
+            class Migration(migrations.Migration):
+                dependencies = []
+                operations = [
+                    migrations.CreateModel(name="Address", fields=[("id", models.AutoField(primary_key=True))]),
+                    migrations.AddField(model_name="address", name="city", field=models.CharField(max_length=64)),
+                    migrations.AddField(model_name="user", name="addresses", field=models.ManyToManyField(to="account.Address")),
+                    migrations.AlterField(
+                        model_name="orderevent",
+                        name="type",
+                        field=models.CharField(choices=[("PLACED", "placed")], max_length=255),
+                    ),
+                    migrations.AlterField(model_name="user", name="groups", field=models.ManyToManyField(to="auth.Group")),
+                ]
+            """;
+
+        var doc = parser.Parse("/repo", "/repo/account/migrations/0001_initial.py", py)!;
+        var report = _engine.Analyze("/repo", [doc]);
+
+        Assert.DoesNotContain(report.Hazards, h => h.Code == "MD003");
+        var alter = Assert.Single(report.Hazards, h => h.Code == "MD005");
+        Assert.Equal(MigrationDoctor.Models.HazardSeverity.Info, alter.Severity);
+        Assert.Contains("orderevent.type", alter.Title);
+    }
+
+    [Fact]
+    public void PythonParser_AlembicBatchMode_UsesTheBlockTable()
+    {
+        var parser = new PythonMigrationParser();
+        const string py = """
+            from alembic import op
+            import sqlalchemy as sa
+
+            def upgrade():
+                with op.batch_alter_table("query") as batch_op:
+                    batch_op.create_unique_constraint("client_id", ["client_id"])
+                    batch_op.drop_column("legacy")
+                with op.batch_alter_table("datasources", naming_convention=conv) as batch_op:
+                    batch_op.create_index("ix_ds_name", ["name"])
+                    batch_op.drop_constraint("fk_datasources_cluster", type_="foreignkey")
+
+            def downgrade():
+                pass
+            """;
+
+        var doc = parser.Parse("/repo", "/repo/alembic/versions/abc_batch.py", py)!;
+        var report = _engine.Analyze("/repo", [doc]);
+
+        Assert.Contains(report.Hazards, h => h.Code == "MD011" && h.Title.EndsWith("'query'"));
+        Assert.Contains(report.Hazards, h => h.Code == "MD001" && h.Title.Contains("'query.legacy'"));
+        Assert.Contains(report.Hazards, h => h.Code == "MD009" && h.Title.Contains("'datasources'"));
+        Assert.DoesNotContain(report.Hazards, h => h.Code == "MD010");
+        Assert.DoesNotContain(report.Hazards, h => h.Title.Contains("existing table existing table"));
+    }
+
+    [Fact]
+    public void PythonParser_PositionalArgs_KeepPositionsAndSkipKeywords()
+    {
+        var args = PythonMigrationParser.ExtractTopLevelPositionalStrings(
+            "op.f('ix_a'), 'orders', ['a, b'], sa.Column('x', sa.Integer()), None, unique=False, name='n'");
+
+        Assert.Equal(["ix_a", "orders", null, null, null], args);
+    }
 }
