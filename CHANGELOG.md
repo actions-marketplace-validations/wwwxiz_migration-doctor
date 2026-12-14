@@ -5,7 +5,7 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.6.0] - 2026-12-14
 
 ### Added
 - Default-expression model: every parser now keeps the column default it finds (`DefaultExpression`) and how the database evaluates it (`DefaultKind`: Constant, NonVolatile, Volatile, Unknown, following PostgreSQL's volatility categories). Literal defaults (EF `defaultValue`, FluentMigrator `WithDefaultValue`, Django `default=`, Knex `defaultTo(0)`) are constants; SQL defaults (EF `defaultValueSql`, `WithDefault(SystemMethods.*)`, Alembic `server_default=sa.text(...)`/`sa.func.*`, Django `db_default=`, `knex.fn.now()`/`knex.raw(...)`, TypeORM `default`, SQL `DEFAULT ...`) are classified.
