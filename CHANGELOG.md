@@ -5,7 +5,7 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.5.0] - 2026-12-14
 
 ### Added
 - Cross-file context (`AnalysisContext`): under `--since-ref`, a table created by a migration the diff adds counts as new for later migrations in the same folder, so MD003, MD005, MD009 and MD011 no longer flag it. Modified and renamed migrations (`git diff -M`, forced on) are treated as deployed. Without `--since-ref`, behaviour is unchanged.
