@@ -1,0 +1,45 @@
+name: Action (macOS)
+
+# The same end-to-end Action check as the `action` job in ci.yml, on macOS. It is a separate
+# workflow because hosted macOS runners are sometimes never assigned: GitHub gives up after about
+# 15 minutes and cancels the job. Here that fails only this check, which can be re-run on its own,
+# instead of marking CI as failed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    name: Action (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Safe samples pass --strict
+        uses: ./
+        with:
+          path: ./samples/safe-migrations
+          strict: 'true'
+          write-summary: 'false'
+
+      - name: Unsafe samples fail
+        id: unsafe
+        continue-on-error: true
+        uses: ./
+        with:
+          path: ./samples/unsafe-migrations
+          write-summary: 'false'
+
+      - name: Expect the unsafe run to fail
+        if: steps.unsafe.outcome != 'failure'
+        shell: bash
+        run: |
+          echo "::error::Expected the Action to fail on samples/unsafe-migrations"
+          exit 1
