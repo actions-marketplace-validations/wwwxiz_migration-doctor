@@ -5,6 +5,11 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - 2026-12-14
+
+### Fixed
+- **GitHub Action on Windows runners**: extract the prebuilt binary with PowerShell's `Expand-Archive` (Git Bash on GitHub's Windows runners has no `unzip`), which made v2.1.0 fail on Windows. Extraction or binary start-up failures now fall back to building from source unless `prebuilt: 'true'` is set.
+
 ## [2.1.0] - 2026-12-14
 
 ### Added

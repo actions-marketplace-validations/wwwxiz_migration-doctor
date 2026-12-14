@@ -113,15 +113,20 @@ runs:
         fi
 
         if [ "$RUNNER_OS" = "Windows" ]; then
-          unzip -q -o "$DEST/$ARCHIVE" -d "$DEST"
+          # Git Bash on GitHub's Windows runners has no `unzip`; PowerShell's Expand-Archive is always there.
+          WIN_ARCHIVE=$(cygpath -w "$DEST/$ARCHIVE")
+          WIN_DEST=$(cygpath -w "$DEST")
+          powershell.exe -NoProfile -NonInteractive -Command \
+            "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$WIN_ARCHIVE' -DestinationPath '$WIN_DEST' -Force" \
+            || fail_or_fallback "Could not extract $ARCHIVE."
           BIN="$DEST/migration-doctor.exe"
         else
-          tar -xzf "$DEST/$ARCHIVE" -C "$DEST"
+          tar -xzf "$DEST/$ARCHIVE" -C "$DEST" || fail_or_fallback "Could not extract $ARCHIVE."
           BIN="$DEST/migration-doctor"
           chmod +x "$BIN"
         fi
 
-        "$BIN" --version
+        "$BIN" --version || fail_or_fallback "The prebuilt binary did not run."
         echo "path=$BIN" >> "$GITHUB_OUTPUT"
 
     - name: Setup .NET 10 (source build fallback)
