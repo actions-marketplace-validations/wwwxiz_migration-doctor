@@ -1,0 +1,46 @@
+name: Verify Action
+
+# Runs the Action itself on each OS with `prebuilt: 'true'`, which fails unless it downloads and
+# verifies the binary attached to the release, so a broken release is caught immediately.
+#
+# This is a separate workflow (not a job in release.yml) because hosted macOS runners are sometimes
+# never assigned: GitHub gives up after about 15 minutes and cancels the job. As a job of the
+# release, that marked a good release as failed; here it fails only this check, which can be re-run
+# on its own, or started by hand for any released tag.
+on:
+  workflow_run:
+    workflows: ["Release & Publish"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to verify, e.g. v2.3.1"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify-action:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    name: Verify Action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout the released tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}
+
+      - name: Run MigrationDoctor Action from prebuilt binary
+        uses: ./
+        with:
+          path: ./samples/safe-migrations
+          strict: 'true'
+          prebuilt: 'true'
+          write-summary: 'false'
