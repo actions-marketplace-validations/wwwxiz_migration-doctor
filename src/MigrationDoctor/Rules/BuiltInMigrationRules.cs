@@ -318,7 +318,7 @@ public sealed class IrreversibleMigrationRule : IMigrationRule
             yield break;
         }
 
-        if (document.FileLevelSuppressedRules.Contains(Code) || document.FileLevelSuppressedRules.Contains("*"))
+        if (RuleSuppression.IsFileSuppressed(Code, document))
         {
             yield break;
         }
@@ -545,47 +545,68 @@ internal static class NewTables
 }
 
 /// <summary>How inline <c>migration-doctor-ignore</c> comments are applied during one evaluation.</summary>
-internal enum SuppressionMode
+/// <param name="Honor">False ignores every suppression, to count how many findings they hide.</param>
+/// <param name="RequireReason">Only suppressions that give a reason hide findings (<c>requireSuppressionReason</c>).</param>
+/// <param name="EnforceExpiry">Suppressions past their <c>until=</c> date (or with an invalid one) stop hiding findings.</param>
+/// <param name="Today">The date expiry is checked against (UTC).</param>
+internal sealed record SuppressionOptions(bool Honor, bool RequireReason, bool EnforceExpiry, DateOnly Today)
 {
-    /// <summary>Every suppression comment hides its findings.</summary>
-    Honor,
+    /// <summary>Expired suppressions met during the evaluation: (relative file path, rule code) → the <c>until</c> value.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<(string File, string Code), string> Expired { get; } = new();
 
-    /// <summary>Suppressions are ignored, to count how many findings they hide.</summary>
-    Ignore,
-
-    /// <summary>Only suppressions that give a reason hide findings (<c>requireSuppressionReason</c>).</summary>
-    HonorOnlyWithReason
+    public static SuppressionOptions Default => new(true, false, true, DateOnly.FromDateTime(DateTime.UtcNow));
 }
 
 internal static class RuleSuppression
 {
-    private static readonly AsyncLocal<SuppressionMode> CurrentMode = new();
+    private static readonly AsyncLocal<SuppressionOptions?> Current = new();
 
-    /// <summary>Applies <paramref name="mode"/> to rule evaluations until the returned scope is disposed.</summary>
-    public static IDisposable Use(SuppressionMode mode)
+    /// <summary>Applies <paramref name="options"/> to rule evaluations until the returned scope is disposed.</summary>
+    public static IDisposable Use(SuppressionOptions options)
     {
-        var previous = CurrentMode.Value;
-        CurrentMode.Value = mode;
-        return new Scope(() => CurrentMode.Value = previous);
+        var previous = Current.Value;
+        Current.Value = options;
+        return new Scope(() => Current.Value = previous);
     }
 
     public static bool IsSuppressed(string ruleCode, MigrationOperation op, MigrationDocument doc)
+        => IsFileSuppressed(ruleCode, doc)
+           || (op.SuppressedRules is not null && Matches(op.SuppressedRules, ruleCode, doc));
+
+    /// <summary>True when a file-level (header) comment suppresses <paramref name="ruleCode"/> for the whole file.</summary>
+    public static bool IsFileSuppressed(string ruleCode, MigrationDocument doc)
+        => Matches(doc.FileLevelSuppressedRules, ruleCode, doc);
+
+    private static bool Matches(IReadOnlySet<string> set, string ruleCode, MigrationDocument doc)
     {
-        var mode = CurrentMode.Value;
-        if (mode == SuppressionMode.Ignore)
+        var options = Current.Value ?? SuppressionOptions.Default;
+        if (!options.Honor)
         {
             return false;
         }
 
-        var requireReason = mode == SuppressionMode.HonorOnlyWithReason;
-        return Matches(doc.FileLevelSuppressedRules, ruleCode, requireReason)
-               || (op.SuppressedRules is not null && Matches(op.SuppressedRules, ruleCode, requireReason));
-    }
+        bool Has(string code)
+        {
+            if (!set.Contains(code)
+                || (options.RequireReason && set.Contains(MigrationDoctor.Parsers.SuppressionParser.NoReasonPrefix + code)))
+            {
+                return false;
+            }
 
-    private static bool Matches(IReadOnlySet<string> set, string ruleCode, bool requireReason)
-    {
-        bool Has(string code) => set.Contains(code)
-                                 && (!requireReason || !set.Contains(MigrationDoctor.Parsers.SuppressionParser.NoReasonPrefix + code));
+            if (!options.EnforceExpiry || MigrationDoctor.Parsers.SuppressionParser.UntilOf(set, code) is not { } until)
+            {
+                return true;
+            }
+
+            if (DateOnly.TryParseExact(until, "yyyy-MM-dd", out var date) && options.Today < date)
+            {
+                return true;
+            }
+
+            options.Expired[(doc.RelativePath, ruleCode)] = until;
+            return false;
+        }
+
         return Has(ruleCode) || Has("*");
     }
 

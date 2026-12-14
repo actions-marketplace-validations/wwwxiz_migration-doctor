@@ -129,9 +129,18 @@ public sealed record MigrationDocument(
     IReadOnlySet<string> FileLevelSuppressedRules,
     bool SupportsDownRollback = true)
 {
-    /// <summary>The database the migration targets, from configuration; <see cref="DatabaseEngine.Auto"/> when unknown.</summary>
+    /// <summary>The database the migration targets; <see cref="DatabaseEngine.Auto"/> when unknown.</summary>
     public DatabaseEngine Database { get; init; } = DatabaseEngine.Auto;
+
+    /// <summary>
+    /// Where <see cref="Database"/> came from, e.g. "Npgsql.EntityFrameworkCore.PostgreSQL in src/Data/Data.csproj",
+    /// "config", or why it stayed generic. Null when nothing was found.
+    /// </summary>
+    public string? DatabaseSource { get; init; }
 }
+
+/// <summary>One group of scanned files that share an engine and the source it was taken from.</summary>
+public sealed record DatabaseDetection(DatabaseEngine Engine, string? Source, int Files);
 
 /// <summary>
 /// A single actionable migration safety hazard reported by an <c>IMigrationRule</c>.
@@ -166,8 +175,14 @@ public sealed record MigrationReport(
     /// </summary>
     public string? SinceGitRef { get; init; }
 
-    /// <summary>The database engine the rules were tuned for; <see cref="DatabaseEngine.Auto"/> when not configured.</summary>
+    /// <summary>
+    /// The one engine every scanned file was analysed for; <see cref="DatabaseEngine.Auto"/> when unknown or when
+    /// files target different engines (see <see cref="DatabaseDetections"/>).
+    /// </summary>
     public DatabaseEngine Database { get; init; } = DatabaseEngine.Auto;
+
+    /// <summary>Which engine each group of scanned files was analysed for, and where that came from.</summary>
+    public IReadOnlyList<DatabaseDetection> DatabaseDetections { get; init; } = [];
 
     /// <summary>Findings hidden by inline <c>migration-doctor-ignore</c> comments.</summary>
     public int SuppressedCount { get; init; }
@@ -183,9 +198,28 @@ public sealed record MigrationDoctorConfig(
     IReadOnlyList<string> IgnoreRules,
     IReadOnlyList<string> IgnorePaths,
     DatabaseEngine Database = DatabaseEngine.Auto,
-    bool RequireSuppressionReason = false)
+    bool RequireSuppressionReason = false,
+    IReadOnlyDictionary<string, RuleLevel>? RuleLevels = null)
 {
     public static MigrationDoctorConfig Empty { get; } = new([], []);
+
+    /// <summary>Where <see cref="Database"/> came from when it isn't <see cref="DatabaseEngine.Auto"/>: "config" or "--database".</summary>
+    public string DatabaseOrigin { get; init; } = "config";
+
+    /// <summary>Rules that don't run: <c>ignoreRules</c> plus every rule set to <c>off</c> in <c>rules</c>.</summary>
+    public IReadOnlySet<string> DisabledRules =>
+        IgnoreRules
+            .Concat((RuleLevels ?? new Dictionary<string, RuleLevel>()).Where(kv => kv.Value == RuleLevel.Off).Select(kv => kv.Key))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>A per-rule level from the <c>rules</c> config setting.</summary>
+public enum RuleLevel
+{
+    Off,
+    Info,
+    Warning,
+    Error
 }
 
 /// <summary>
@@ -217,6 +251,24 @@ public static class DatabaseEngineNames
             _ => (DatabaseEngine)(-1)
         };
         return Enum.IsDefined(engine);
+    }
+
+    /// <summary>
+    /// One line per group of files in <see cref="MigrationReport.DatabaseDetections"/>, saying which engine the
+    /// rules used and where it came from, e.g. "PostgreSQL (detected: Npgsql.EntityFrameworkCore.PostgreSQL in src/Data/Data.csproj)".
+    /// </summary>
+    public static IReadOnlyList<string> Describe(MigrationReport report)
+    {
+        var groups = report.DatabaseDetections;
+        return groups.Select(g =>
+        {
+            var text = g.Engine == DatabaseEngine.Auto
+                ? g.Source is { } why && why.StartsWith("generic: ", StringComparison.Ordinal)
+                    ? $"Generic ({why["generic: ".Length..]}; engine-neutral advice)"
+                    : "Not detected (engine-neutral advice; set \"database\" in .migrationdoctor.json)"
+                : g.Source is { } source ? $"{Display(g.Engine)} ({source})" : Display(g.Engine);
+            return groups.Count > 1 ? $"{text}: {g.Files} file(s)" : text;
+        }).ToList();
     }
 
     public static string Display(DatabaseEngine engine) => engine switch

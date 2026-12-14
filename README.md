@@ -235,7 +235,8 @@ migration-doctor init .
 {
   "ignoreRules": ["MD008"],
   "ignorePaths": ["samples"],
-  "database": "postgresql",
+  "rules": { "MD012": "warning", "MD006": "off" },
+  "database": "auto",
   "requireSuppressionReason": true
 }
 ```
@@ -244,8 +245,31 @@ migration-doctor init .
 | --- | --- |
 | `ignoreRules` | Rule codes to turn off for the whole project. |
 | `ignorePaths` | Folders or files to skip. |
-| `database` | `postgresql`, `sqlserver`, `mysql` or `sqlite`. Tunes the rules to how that engine locks. For example, MD009 is skipped on MySQL, which builds indexes online by default, and its fix names the exact EF Core annotation for your engine. Without it, the advice is engine-neutral. `--database` on the command line overrides it. |
+| `rules` | A level per rule: `off`, `info`, `warning` or `error`. `off` is the same as listing the rule in `ignoreRules`. Under `--strict`, warnings still fail the build; `info` never does. |
+| `database` | `auto` (default), `postgresql`, `sqlserver`, `mysql` or `sqlite`. Tunes the rules to how that engine locks: for example, MD009 is skipped on MySQL, which builds indexes online by default, and its fix names the exact EF Core annotation for your engine. With `auto`, each migration folder gets the engine its nearest project names (see below). `--database` on the command line overrides it. |
 | `requireSuppressionReason` | When `true`, an inline suppression only counts if it says why: `migration-doctor-ignore: MD001 -- column unused since v2.4`. A finding with a reasonless suppression stays in the report, with a note. |
+
+**Database auto-detection.** Starting from each migration's folder and walking up, the first folder that names a database decides:
+- EF Core model snapshot (`NpgsqlModelBuilderExtensions` and the like) or the provider package in a `.csproj`.
+- `provider` in `schema.prisma`; `dependencies` in `package.json` (`pg`, `mysql2`, `mssql`, `better-sqlite3`, …).
+- Direct requirements in `go.mod` (`lib/pq`, `pgx`, …); `sqlalchemy.url` in `alembic.ini`.
+- Django `ENGINE` in the settings beside `manage.py`; main dependencies in `requirements.txt` / `pyproject.toml` (`psycopg`, `mysqlclient`, …).
+
+So in a monorepo, each service gets its own engine. A folder that names several engines stays engine-neutral, and the report says which engine every group of files was checked for and where that came from:
+
+```
+Database: PostgreSQL (detected: Npgsql.EntityFrameworkCore.PostgreSQL in src/Data/Data.csproj)
+```
+
+JSON output carries the same information as `databaseDetections: [{ "engine", "source", "files" }]`.
+
+**Suppressions that expire.** Add `until=YYYY-MM-DD` after the rule codes to make an approval temporary:
+
+```sql
+-- migration-doctor-ignore: MD001 until=2027-03-01 -- column unused since v5, dropped after the March release
+```
+
+From that date (UTC) the finding comes back, with the note `The inline suppression for MD001 expired on 2027-03-01.` An invalid date never suppresses. Because of this, a build can start failing on the expiry date with no code change: that is the point.
 
 The file is checked strictly: a misspelled setting, an unknown rule code or a value of the wrong type stops the run with exit code 2 and names the problem, so a typo can't silently turn a check off. Reports also show how many findings inline suppressions are hiding.
 

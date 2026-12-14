@@ -31,44 +31,74 @@ public sealed class MigrationRuleEngine
         new MixedDdlAndDataBackfillRule()
     ];
 
+    /// <param name="today">The date suppression expiry is checked against; defaults to today (UTC).</param>
     public MigrationReport Analyze(
         string rootDirectory,
         IReadOnlyList<MigrationDocument> documents,
-        MigrationDoctorConfig? config = null)
+        MigrationDoctorConfig? config = null,
+        DateOnly? today = null)
     {
-        var ignoredRules = (config?.IgnoreRules ?? [])
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
+        var disabledRules = config?.DisabledRules ?? new HashSet<string>();
         var activeRules = _rules
-            .Where(r => !ignoredRules.Contains(r.Code))
+            .Where(r => !disabledRules.Contains(r.Code))
             .ToList();
 
-        var database = config?.Database ?? DatabaseEngine.Auto;
-        var docs = database == DatabaseEngine.Auto
+        // An explicit engine (config or --database) wins over per-file detection.
+        var configured = config?.Database ?? DatabaseEngine.Auto;
+        var docs = configured == DatabaseEngine.Auto
             ? documents
-            : documents.Select(d => d with { Database = database }).ToList();
+            : documents.Select(d => d with { Database = configured, DatabaseSource = config!.DatabaseOrigin == "config" ? "from config" : $"from {config.DatabaseOrigin}" }).ToList();
 
-        List<MigrationHazard> Evaluate(SuppressionMode mode)
+        var date = today ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var requireReason = config?.RequireSuppressionReason == true;
+
+        List<MigrationHazard> Evaluate(SuppressionOptions options)
         {
-            using var _ = RuleSuppression.Use(mode);
+            using var _ = RuleSuppression.Use(options);
             return docs
                 .SelectMany(doc => activeRules.SelectMany(rule => rule.Evaluate(doc)))
                 .Distinct() // records compare by value: an identical finding repeated is pure noise
                 .ToList();
         }
 
-        var unsuppressed = Evaluate(SuppressionMode.Ignore);
-        var found = Evaluate(SuppressionMode.Honor);
-        if (config?.RequireSuppressionReason == true)
+        var unsuppressed = Evaluate(new SuppressionOptions(Honor: false, RequireReason: false, EnforceExpiry: false, date));
+        var enforced = new SuppressionOptions(Honor: true, requireReason, EnforceExpiry: true, date);
+        var final = Evaluate(enforced);
+
+        // Findings a suppression comment would hide, but that stay visible because it expired or gives no reason
+        // (requireSuppressionReason), get a note saying why. Each cause is checked on its own, so both can apply.
+        var relaxed = Evaluate(enforced with { RequireReason = false, EnforceExpiry = false }).ToHashSet();
+        var shownByExpiry = Evaluate(enforced with { RequireReason = false }).ToHashSet();
+        var shownByReasonRule = requireReason
+            ? Evaluate(enforced with { EnforceExpiry = false }).ToHashSet()
+            : [];
+        var found = final.Select(h =>
         {
-            // Findings that a reasonless comment would have hidden stay visible, with a note saying why.
-            var honored = found.ToHashSet();
-            found = Evaluate(SuppressionMode.HonorOnlyWithReason)
-                .Select(h => honored.Contains(h)
-                    ? h
-                    : h with { Message = $"{h.Message} An inline suppression for {h.Code} was ignored because it gives no reason: write `migration-doctor-ignore: {h.Code} -- <why>`." })
-                .ToList();
-        }
+            var message = h.Message;
+            var coveredByComment = !relaxed.Contains(h);
+            if (coveredByComment && shownByExpiry.Contains(h) && enforced.Expired.TryGetValue((h.FilePath, h.Code), out var until))
+            {
+                message += DateOnly.TryParseExact(until, "yyyy-MM-dd", out _)
+                    ? $" The inline suppression for {h.Code} expired on {until}."
+                    : $" The inline suppression for {h.Code} has an invalid until date \"{until}\"; use YYYY-MM-DD.";
+            }
+
+            if (coveredByComment && shownByReasonRule.Contains(h))
+            {
+                message += $" An inline suppression for {h.Code} was ignored because it gives no reason: write `migration-doctor-ignore: {h.Code} -- <why>`.";
+            }
+
+            var severity = config?.RuleLevels is { } levels && levels.TryGetValue(h.Code, out var level)
+                ? level switch
+                {
+                    RuleLevel.Info => HazardSeverity.Info,
+                    RuleLevel.Warning => HazardSeverity.Warning,
+                    _ => HazardSeverity.Error
+                }
+                : h.Severity;
+
+            return h with { Message = message, Severity = severity };
+        }).ToList();
 
         var hazards = found
             .OrderByDescending(h => h.Severity)
@@ -91,7 +121,15 @@ public sealed class MigrationRuleEngine
             FrameworksDetected: frameworks,
             Hazards: hazards)
         {
-            Database = database,
+            Database = configured != DatabaseEngine.Auto
+                ? configured
+                : docs.Count > 0 && docs.All(d => d.Database == docs[0].Database) ? docs[0].Database : DatabaseEngine.Auto,
+            DatabaseDetections = docs
+                .GroupBy(d => (d.Database, d.DatabaseSource))
+                .Select(g => new DatabaseDetection(g.Key.Database, g.Key.DatabaseSource, g.Count()))
+                .OrderByDescending(d => d.Files)
+                .ThenBy(d => d.Source, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
             SuppressedCount = Math.Max(0, unsuppressed.Count - hazards.Count)
         };
     }

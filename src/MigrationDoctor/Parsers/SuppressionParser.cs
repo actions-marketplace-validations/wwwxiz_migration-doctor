@@ -14,6 +14,22 @@ internal static partial class SuppressionParser
     /// </summary>
     public const string NoReasonPrefix = "!";
 
+    /// <summary>
+    /// Added as <c>MD001@until=2027-03-01</c> when the comment gives an expiry date, so the engine can stop
+    /// honouring it from that date. The raw text is kept, so an invalid date can be reported as written.
+    /// </summary>
+    public const string UntilMarker = "@until=";
+
+    [GeneratedRegex(@"^until=(?<date>\S*)$", RegexOptions.IgnoreCase)]
+    private static partial Regex UntilRegex();
+
+    /// <summary>The <c>until=</c> value given for <paramref name="code"/>, or null when it has none.</summary>
+    public static string? UntilOf(IReadOnlySet<string> set, string code)
+    {
+        var prefix = code + UntilMarker;
+        return set.FirstOrDefault(s => s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))?[prefix.Length..];
+    }
+
     [GeneratedRegex(@"migration-doctor-ignore\s*:(?<rest>.*)$", RegexOptions.IgnoreCase)]
     private static partial Regex IgnoreCommentRegex();
 
@@ -84,11 +100,26 @@ internal static partial class SuppressionParser
             pos = end;
         }
 
+        // Optional `until=YYYY-MM-DD` right after the codes.
+        string? until = null;
+        var afterCodes = rest[pos..].TrimStart();
+        var token = afterCodes.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        if (codes.Count > 0 && UntilRegex().Match(token) is { Success: true } untilMatch)
+        {
+            until = untilMatch.Groups["date"].Value;
+            pos = rest.Length - afterCodes.Length + token.Length;
+        }
+
         var reason = rest[pos..].Trim().TrimStart('-', '\u2014', '\u2013', ':', '#', '/', ' ').TrimEnd('*', '/', ' ', '-', '>');
         var hasReason = reason.Count(char.IsLetter) >= 3;
         foreach (var code in codes)
         {
             target.Add(code);
+            if (until is not null)
+            {
+                target.Add(code + UntilMarker + until);
+            }
+
             if (!hasReason)
             {
                 target.Add(NoReasonPrefix + code);

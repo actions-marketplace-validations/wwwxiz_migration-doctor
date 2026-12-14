@@ -1,5 +1,6 @@
 using System.Reflection;
 using MigrationDoctor.Cli;
+using MigrationDoctor.Models;
 using MigrationDoctor.Reporters;
 using MigrationDoctor.Rules;
 using MigrationDoctor.Services;
@@ -42,11 +43,15 @@ try
     var config = ConfigLoader.Load(options.TargetPath, options.ConfigPath);
     if (options.Database is { } database)
     {
-        config = config with { Database = database };
+        config = config with { Database = database, DatabaseOrigin = "--database" };
     }
 
     var discovery = new MigrationDiscovery();
     var (rootDir, documents) = discovery.DiscoverAndParse(options.TargetPath, config, options.SinceGitRef, options.Filter);
+    if (config.Database == DatabaseEngine.Auto)
+    {
+        documents = new DatabaseDetector(rootDir).Apply(documents);
+    }
 
     var engine = new MigrationRuleEngine();
     var report = engine.Analyze(rootDir, documents, config) with { SinceGitRef = options.SinceGitRef };
@@ -143,6 +148,7 @@ static void PrintHelp()
           --filter <name>       Filter by language or framework (e.g. "C#", "EF Core", "Prisma", "Alembic", "Goose")
           -c, --config <path>   Path to a .migrationdoctor.json configuration file
           --database <engine>   Target database for engine-specific advice: postgresql | sqlserver | mysql | sqlite
+                                (default: detected per project from its project files)
           --strict              Exit with code 1 on warnings as well as errors
           -h, --help            Show help information
           -v, --version         Show version number

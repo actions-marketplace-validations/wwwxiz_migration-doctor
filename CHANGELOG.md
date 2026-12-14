@@ -5,6 +5,17 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `rules` config setting: a level per rule (`off`, `info`, `warning`, `error`). `off` is the same as `ignoreRules`; findings lowered to `warning` still fail under `--strict`. Unknown codes or levels, and a rule both ignored and given a level, are config errors.
+- Suppression expiry: `migration-doctor-ignore: MD001 until=2027-03-01 -- reason`. From that date the finding is reported again, with a note saying the suppression expired; an invalid date never suppresses. This makes builds time-dependent by design: a run can start failing on the expiry date with no code change.
+- Per-project database auto-detection for `database: auto` (the default), from EF Core model snapshots and provider packages, `schema.prisma`, `package.json`, `go.mod`, `alembic.ini`, Django settings, `requirements.txt` and `pyproject.toml`. Each group of files is reported with its engine and where it came from (terminal, Markdown and JSON `databaseDetections`); a folder naming several engines stays engine-neutral.
+- `docs/spec-roadmap-2026.md`: the locked three-phase roadmap spec.
+
+### Fixed
+- A file-level `migration-doctor-ignore` for MD008 now counts towards "Suppressed" and follows `requireSuppressionReason`, like every other rule.
+
 ## [2.3.1] - 2026-12-14
 
 ### Added
