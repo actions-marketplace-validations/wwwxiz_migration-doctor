@@ -279,4 +279,32 @@ public sealed class TypeScriptPythonGoParsersTests
 
         Assert.Equal(["ix_a", "orders", null, null, null], args);
     }
+
+    [Theory]
+    [InlineData("migrations.AddField(model_name='order', name='region', field=models.CharField(max_length=2, null=True)),", "", true)]
+    [InlineData("migrations.AddField(model_name='order', name='region', field=models.CharField(max_length=2, null=True)),", "    atomic = False", false)]
+    [InlineData("migrations.AlterField(model_name='order', name='status', field=models.CharField(max_length=20)),", "", false)]
+    public void PythonParser_Django_RunPythonBackfillNextToSchemaChange(string schemaOp, string atomicLine, bool expectMd012)
+    {
+        var parser = new PythonMigrationParser();
+        var py = $$"""
+            from django.db import migrations, models
+
+            def backfill(apps, schema_editor):
+                pass
+
+            class Migration(migrations.Migration):
+            {{atomicLine}}
+                dependencies = []
+                operations = [
+                    {{schemaOp}}
+                    migrations.RunPython(backfill, migrations.RunPython.noop),
+                ]
+            """;
+
+        var doc = parser.Parse("/repo", "/repo/shop/migrations/0004_region.py", py)!;
+        var report = _engine.Analyze("/repo", [doc]);
+
+        Assert.Equal(expectMd012, report.Hazards.Any(h => h.Code == "MD012"));
+    }
 }

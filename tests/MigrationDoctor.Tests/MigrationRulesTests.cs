@@ -60,7 +60,8 @@ public sealed class MigrationRulesTests
                 {
                     migrationBuilder.AddColumn<string>(name: "Nickname", table: "Users", nullable: true);
                     migrationBuilder.AddColumn<int>(name: "Status", table: "Users", nullable: false, defaultValue: 0);
-                    migrationBuilder.CreateIndex(name: "IX_Orders_UserId", table: "Orders", column: "UserId");
+                    migrationBuilder.CreateIndex(name: "IX_Orders_UserId", table: "Orders", column: "UserId")
+                        .Annotation("Npgsql:CreatedConcurrently", true);
                     migrationBuilder.AddForeignKey(name: "FK_Orders_Users", table: "Orders", column: "UserId", principalTable: "Users");
                 }
 

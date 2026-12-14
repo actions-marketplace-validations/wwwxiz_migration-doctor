@@ -14,11 +14,13 @@ public partial class SafeExpandAddCustomerPhone : Migration
             type: "nvarchar(32)",
             nullable: true);
 
-        // Safe Foreign Key: paired with a covering index on TenantId
+        // Safe Foreign Key: paired with a covering index on TenantId, built online so writes
+        // to Customers aren't blocked (on PostgreSQL: .Annotation("Npgsql:CreatedConcurrently", true))
         migrationBuilder.CreateIndex(
             name: "IX_Customers_TenantId",
             table: "Customers",
-            column: "TenantId");
+            column: "TenantId")
+            .Annotation("SqlServer:Online", true);
 
         migrationBuilder.AddForeignKey(
             name: "FK_Customers_Tenants_TenantId",

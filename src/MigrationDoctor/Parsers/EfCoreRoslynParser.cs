@@ -55,7 +55,14 @@ public sealed class EfCoreRoslynParser : IMigrationParser
         if (upMethod is not null)
         {
             var builderParam = upMethod.ParameterList.Parameters.FirstOrDefault()?.Identifier.Text ?? "migrationBuilder";
-            ExtractUpOperations(upMethod, builderParam, lines, operations);
+            // SQLite has no online index build, and MySQL/InnoDB builds secondary indexes online by default,
+            // so for both the blocking-index rule doesn't apply.
+            var providerHint = filePath.Replace('\\', '/');
+            var isSqlite = providerHint.Contains("sqlite", StringComparison.OrdinalIgnoreCase)
+                           || providerHint.Contains("mysql", StringComparison.OrdinalIgnoreCase)
+                           || content.Contains("\"Sqlite:", StringComparison.Ordinal)
+                           || content.Contains("\"MySql:", StringComparison.Ordinal);
+            ExtractUpOperations(upMethod, builderParam, lines, operations, isSqlite);
         }
 
         var (hasDownOps, downThrowsNotSupported) = InspectDownMethod(downMethod);
@@ -117,7 +124,8 @@ public sealed class EfCoreRoslynParser : IMigrationParser
         MethodDeclarationSyntax upMethod,
         string builderParam,
         string[] sourceLines,
-        List<MigrationOperation> operations)
+        List<MigrationOperation> operations,
+        bool isSqlite)
     {
         foreach (var invocation in upMethod.DescendantNodes().OfType<InvocationExpressionSyntax>())
         {
@@ -234,6 +242,7 @@ public sealed class EfCoreRoslynParser : IMigrationParser
                         Table: GetStringArg(args, "table", positionalIndex: 1),
                         Columns: cols,
                         IsUnique: isUnique,
+                        IsConcurrent: isSqlite ? null : HasOnlineIndexAnnotation(invocation),
                         SuppressedRules: suppressed));
                     break;
                 }
@@ -487,6 +496,30 @@ public sealed class EfCoreRoslynParser : IMigrationParser
             InterpolatedStringExpressionSyntax interp => string.Concat(interp.Contents.Select(c => c.ToString())),
             _ => null
         };
+    }
+
+    /// <summary>
+    /// EF Core marks a non-blocking index build with a chained annotation, e.g.
+    /// <c>migrationBuilder.CreateIndex(...).Annotation("Npgsql:CreatedConcurrently", true)</c>
+    /// or <c>.Annotation("SqlServer:Online", true)</c>.
+    /// </summary>
+    private static bool HasOnlineIndexAnnotation(InvocationExpressionSyntax createIndexCall)
+    {
+        SyntaxNode current = createIndexCall;
+        while (current.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax chained } member)
+        {
+            if (GetSimpleMethodName(member.Name) == "Annotation"
+                && chained.ArgumentList.Arguments is [var key, var value, ..]
+                && key.Expression is LiteralExpressionSyntax { Token.ValueText: "Npgsql:CreatedConcurrently" or "SqlServer:Online" }
+                && value.Expression.IsKind(SyntaxKind.TrueLiteralExpression))
+            {
+                return true;
+            }
+
+            current = chained;
+        }
+
+        return false;
     }
 
     internal static int GetOneBasedLine(SyntaxNode node)

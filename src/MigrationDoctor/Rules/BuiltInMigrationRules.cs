@@ -486,7 +486,8 @@ public sealed class MixedDdlAndDataBackfillRule : IMigrationRule
 
     public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
     {
-        var hasSchemaDdl = document.Operations.Any(o => SchemaAlteringKinds.Contains(o.Kind));
+        // An operation that may be a no-op in the database (Django AlterField) doesn't count on its own.
+        var hasSchemaDdl = document.Operations.Any(o => SchemaAlteringKinds.Contains(o.Kind) && !o.RequiresPriorState);
         if (!hasSchemaDdl)
         {
             yield break;

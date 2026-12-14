@@ -5,6 +5,15 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-14
+
+### Added
+- **MD009 now checks EF Core and FluentMigrator `CreateIndex`** on existing tables. An index is treated as non-blocking when built with `.Annotation("Npgsql:CreatedConcurrently", true)` or `.Annotation("SqlServer:Online", true)` (EF Core), or `.WithOptions().Online()` / `.AsConcurrently()` (FluentMigrator). EF Core SQLite and MySQL migrations are skipped: SQLite has no online index build, and MySQL/InnoDB builds secondary indexes online by default.
+- **MD012 now checks Django `RunPython`** steps in the same atomic migration as schema changes (`AddField`, `RemoveField`, renames and so on). Migrations with `atomic = False` are skipped, and an `AlterField` alone doesn't trigger it, since it may not change the database.
+
+### Changed
+- The safe EF Core sample now builds its index online, showing the safe form of the index rule.
+
 ## [2.1.1] - 2026-12-14
 
 ### Fixed

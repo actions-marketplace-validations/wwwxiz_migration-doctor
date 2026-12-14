@@ -269,6 +269,7 @@ public sealed partial class PythonMigrationParser : IMigrationParser
 
         var operations = new List<MigrationOperation>();
         var hasIrreversibleRunSql = false;
+        var isNonAtomic = Regex.IsMatch(content, @"^\s*atomic\s*=\s*False\b", RegexOptions.Multiline);
 
         foreach (var (callName, argsText, callOffset) in FindPrefixedCalls(content, "migrations."))
         {
@@ -401,6 +402,19 @@ public sealed partial class PythonMigrationParser : IMigrationParser
                         SuppressedRules: suppressed));
                     break;
                 }
+
+                case "RunPython":
+                    // A RunPython step usually backfills data. In an atomic migration (Django's default on
+                    // PostgreSQL) it shares one transaction with the schema operations and their locks.
+                    if (!isNonAtomic)
+                    {
+                        operations.Add(new MigrationOperation(
+                            Kind: OperationKind.DataBackfill,
+                            LineNumber: line,
+                            SuppressedRules: suppressed));
+                    }
+
+                    break;
 
                 case "RunSQL":
                 {
