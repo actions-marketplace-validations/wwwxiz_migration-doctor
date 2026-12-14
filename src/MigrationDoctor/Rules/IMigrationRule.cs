@@ -10,5 +10,6 @@ public interface IMigrationRule
 {
     string Code { get; }
     string Name { get; }
-    IEnumerable<MigrationHazard> Evaluate(MigrationDocument document);
+    /// <param name="context">What is known across files (migration sets, tables created earlier in the change).</param>
+    IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context);
 }

@@ -36,9 +36,10 @@ public static class MarkdownReporter
         sb.AppendLine("| --- | --- |");
         sb.AppendLine($"| Migrations Scanned | `{report.FilesScanned}` (`{report.TotalOperations}` operations) |");
         sb.AppendLine($"| Frameworks | `{frameworks}` |");
-        if (report.Database != DatabaseEngine.Auto)
+        var databaseLines = DatabaseEngineNames.Describe(report);
+        if (databaseLines.Count > 0)
         {
-            sb.AppendLine($"| Database | {DatabaseEngineNames.Display(report.Database)} |");
+            sb.AppendLine($"| Database | {string.Join("<br>", databaseLines.Select(l => l.Replace("|", "\\|")))} |");
         }
 
         if (report.SuppressedCount > 0)

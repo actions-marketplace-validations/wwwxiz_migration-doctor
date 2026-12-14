@@ -11,7 +11,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>migration-doctor</ToolCommandName>
     <PackageId>Wwwxiz.MigrationDoctor</PackageId>
-    <Version>2.3.1</Version>
+    <Version>2.6.0</Version>
     <Authors>wwwxiz</Authors>
     <Description>Multi-language zero-database ORM migration safety &amp; zero-downtime linter covering C# (EF Core, FluentMigrator), SQL (DbUp), TypeScript (Prisma, Drizzle, TypeORM, Knex), Python (Alembic, Django), and Go (Goose, golang-migrate).</Description>
     <PackageTags>dotnet;efcore;fluentmigrator;prisma;drizzle;typeorm;alembic;django;goose;migrations;zero-downtime;roslyn;linter;sarif</PackageTags>

@@ -204,6 +204,7 @@ public sealed partial class TypeScriptMigrationParser : IMigrationParser
             var colName = ExtractPropString(body, "name");
             var isNullable = Regex.IsMatch(body, @"isNullable\s*:\s*true");
             var hasDefault = Regex.IsMatch(body, @"\bdefault\s*:");
+            var (defaultExpr, defaultIsSql) = TypeOrmDefault(body);
 
             operations.Add(new MigrationOperation(
                 Kind: OperationKind.AddColumn,
@@ -212,7 +213,10 @@ public sealed partial class TypeScriptMigrationParser : IMigrationParser
                 Column: colName,
                 IsNullable: isNullable,
                 HasDefaultValue: hasDefault,
-                SuppressedRules: SuppressionParser.ExtractLineSuppressions(lines, line)));
+                SuppressedRules: SuppressionParser.ExtractLineSuppressions(lines, line),
+                DefaultExpression: defaultExpr,
+                DefaultIsSql: defaultIsSql,
+                IsGenerated: Regex.IsMatch(body, @"\bisGenerated\s*:\s*true|\bgeneratedType\s*:\s*['""]STORED['""]")));
         }
 
         foreach (Match m in TypeOrmChangeColumnRegex().Matches(upSource))
@@ -452,6 +456,7 @@ public sealed partial class TypeScriptMigrationParser : IMigrationParser
                 var isAlter = stmt.Contains(".alter(", StringComparison.Ordinal);
                 var isNotNull = stmt.Contains(".notNullable(", StringComparison.Ordinal);
                 var hasDefault = stmt.Contains(".defaultTo(", StringComparison.Ordinal);
+                var (defaultExpr, defaultIsSql) = KnexDefault(stmt);
 
                 operations.Add(new MigrationOperation(
                     Kind: isAlter ? OperationKind.AlterColumn : OperationKind.AddColumn,
@@ -460,9 +465,68 @@ public sealed partial class TypeScriptMigrationParser : IMigrationParser
                     Column: colDef.Groups[1].Value,
                     IsNullable: !isNotNull,
                     HasDefaultValue: hasDefault,
-                    SuppressedRules: SuppressionParser.ExtractLineSuppressions(lines, line)));
+                    SuppressedRules: SuppressionParser.ExtractLineSuppressions(lines, line),
+                    DefaultExpression: defaultExpr,
+                    DefaultIsSql: defaultIsSql));
             }
         }
+    }
+
+    /// <summary>
+    /// TypeORM writes a <c>TableColumn</c> default into the DDL as given, so a string is SQL
+    /// (<c>"now()"</c>, <c>"'pending'"</c>); numbers and booleans are literals.
+    /// </summary>
+    private static (string? Expression, bool IsSql) TypeOrmDefault(string body)
+    {
+        var m = Regex.Match(body, @"\bdefault\s*:\s*(?:\(\s*\)\s*=>\s*)?(?:(?<q>[`'""])(?<sql>(?:(?!\k<q>).)*)\k<q>|(?<lit>[^,}\r\n]+))");
+        if (!m.Success)
+        {
+            return (null, false);
+        }
+
+        return m.Groups["sql"].Success ? (m.Groups["sql"].Value, true) : (m.Groups["lit"].Value.Trim(), false);
+    }
+
+    /// <summary>
+    /// Knex <c>.defaultTo(x)</c>: <c>knex.fn.now()</c>, <c>knex.fn.uuid()</c> and <c>knex.raw('...')</c> are evaluated by the
+    /// database; anything else is a literal.
+    /// </summary>
+    private static (string? Expression, bool IsSql) KnexDefault(string stmt)
+    {
+        var m = Regex.Match(stmt, @"\.defaultTo\(\s*(?<arg>[^\r\n]*)");
+        if (!m.Success)
+        {
+            return (null, false);
+        }
+
+        var arg = m.Groups["arg"].Value;
+        var raw = Regex.Match(arg, @"^\w+\.raw\(\s*(?<q>[`'""])(?<sql>(?:(?!\k<q>).)*)\k<q>");
+        if (raw.Success)
+        {
+            return (raw.Groups["sql"].Value, true);
+        }
+
+        var fn = Regex.Match(arg, @"^\w+\.fn\.(?<name>now|uuid|uuidToBin)\s*\(");
+        if (fn.Success)
+        {
+            return (fn.Groups["name"].Value == "now" ? "now()" : "gen_random_uuid()", true);
+        }
+
+        var depth = 0;
+        var end = 0;
+        for (; end < arg.Length; end++)
+        {
+            if (arg[end] == '(')
+            {
+                depth++;
+            }
+            else if (arg[end] == ')' && depth-- == 0)
+            {
+                break;
+            }
+        }
+
+        return (arg[..end].Trim(), false);
     }
 
     private static (string UpBody, int UpStartOffset, string DownBody) ExtractUpAndDownBodies(string content)
@@ -519,6 +583,21 @@ public sealed partial class TypeScriptMigrationParser : IMigrationParser
                     quote = '\0';
                 }
 
+                continue;
+            }
+
+            // Comments (JS/TS and Go) can hold apostrophes and braces ("doesn't", "{ ... }") that aren't code.
+            if (ch == '/' && i + 1 < text.Length && text[i + 1] == '/')
+            {
+                var eol = text.IndexOf('\n', i);
+                i = eol < 0 ? text.Length : eol;
+                continue;
+            }
+
+            if (ch == '/' && i + 1 < text.Length && text[i + 1] == '*')
+            {
+                var end = text.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? text.Length : end + 1;
                 continue;
             }
 

@@ -3,7 +3,7 @@
 <rect x="1" y="1" width="958" height="584" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
 <path d="M1 13 Q1 1 13 1 L947 1 Q959 1 959 13 L959 38 L1 38 Z" fill="#161b22"/>
 <circle cx="22" cy="20" r="6" fill="#f85149"/><circle cx="42" cy="20" r="6" fill="#d29922"/><circle cx="62" cy="20" r="6" fill="#3fb950"/>
-<text x="480.0" y="24" text-anchor="middle" class="t" font-size="12.5" font-weight="600" fill="#8b949e">migration-doctor check &#8212; real findings, real repositories (v2.2.0)</text>
+<text x="480.0" y="24" text-anchor="middle" class="t" font-size="12.5" font-weight="600" fill="#8b949e">migration-doctor check &#8212; real findings, real repositories (v2.6.0)</text>
 <text x="24" y="66" class="m"><tspan fill="#58a6ff" font-weight="700">$</tspan><tspan fill="#f0f6fc" font-weight="600"> migration-doctor check ./open-source-migrations</tspan></text>
 <rect x="20" y="92" width="920" height="100" rx="6" fill="none" stroke="#30363d"/>
 <text x="34" y="114" class="m"><tspan fill="#f85149" font-weight="700">MD003 ERROR</tspan><tspan fill="#e6edf3" font-weight="700">  Non-nullable AddColumn &#x27;Folder.type&#x27; without default</tspan></text>

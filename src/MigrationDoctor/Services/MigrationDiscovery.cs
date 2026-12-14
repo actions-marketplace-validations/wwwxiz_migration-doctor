@@ -1,5 +1,6 @@
 using MigrationDoctor.Models;
 using MigrationDoctor.Parsers;
+using MigrationDoctor.Rules;
 
 namespace MigrationDoctor.Services;
 
@@ -75,24 +76,39 @@ public sealed class MigrationDiscovery
             }
         }
 
-        HashSet<string>? changedPaths = null;
+        Dictionary<string, ChangeKind>? changes = null;
         if (!string.IsNullOrWhiteSpace(sinceGitRef))
         {
-            changedPaths = GitDiffFilter.GetChangedFullPaths(fullTarget, sinceGitRef);
+            changes = GitDiffFilter.GetChanges(fullTarget, sinceGitRef);
         }
 
         var candidateFiles = EnumerateCandidateFiles(fullTarget, ignoredDirs)
-            .Where(f => changedPaths is null || changedPaths.Contains(Path.GetFullPath(f)))
+            .Select(Path.GetFullPath)
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         var documents = new List<MigrationDocument>();
-        foreach (var file in candidateFiles)
+        foreach (var file in candidateFiles.Where(f => changes is null || changes.ContainsKey(f)))
         {
             var doc = TryParseFile(fullTarget, file);
             if (doc is not null && MatchesFilter(doc, languageOrFrameworkFilter))
             {
-                documents.Add(doc);
+                documents.Add(changes is null ? doc : doc with { Change = changes[file] });
+            }
+        }
+
+        if (changes is not null && documents.Count > 0)
+        {
+            // Cross-file checks (migration heads, versions, tables created earlier in the change) need the other
+            // migrations of each changed migration's set. They are read as context only: rules don't report on them.
+            var setRoots = documents.Select(d => MigrationSets.RootOf(d.FilePath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in candidateFiles.Where(f => !changes.ContainsKey(f) && setRoots.Contains(MigrationSets.RootOf(f))))
+            {
+                var doc = TryParseFile(fullTarget, file);
+                if (doc is not null && MatchesFilter(doc, languageOrFrameworkFilter))
+                {
+                    documents.Add(doc with { Change = ChangeKind.Unchanged, InScope = false });
+                }
             }
         }
 

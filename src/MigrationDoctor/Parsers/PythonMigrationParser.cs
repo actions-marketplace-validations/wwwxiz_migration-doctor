@@ -33,7 +33,9 @@ public sealed partial class PythonMigrationParser : IMigrationParser
             return false;
         }
 
-        var isAlembic = content.Contains("alembic", StringComparison.Ordinal)
+        // Merge revisions often say only "used by Alembic." and have an empty upgrade(), so down_revision counts too.
+        var isAlembic = (content.Contains("alembic", StringComparison.OrdinalIgnoreCase)
+                         || Regex.IsMatch(content, @"(?m)^down_revision\b"))
                         && content.Contains("def upgrade(", StringComparison.Ordinal);
 
         var isDjango = content.Contains("migrations.Migration", StringComparison.Ordinal)
@@ -101,6 +103,7 @@ public sealed partial class PythonMigrationParser : IMigrationParser
                         var colName = colMatch.Success ? colMatch.Groups[1].Value : strArgs.ElementAtOrDefault(1);
                         var isNotNull = Regex.IsMatch(argsText, @"\bnullable\s*=\s*False\b");
                         var hasDefault = Regex.IsMatch(argsText, @"\bserver_default\s*=(?!\s*None)");
+                        var (defaultExpr, defaultIsSql) = AlembicServerDefault(argsText);
 
                         operations.Add(new MigrationOperation(
                             Kind: OperationKind.AddColumn,
@@ -109,7 +112,10 @@ public sealed partial class PythonMigrationParser : IMigrationParser
                             Column: colName,
                             IsNullable: !isNotNull,
                             HasDefaultValue: hasDefault,
-                            SuppressedRules: suppressed));
+                            SuppressedRules: suppressed,
+                            DefaultExpression: defaultExpr,
+                            DefaultIsSql: defaultIsSql,
+                            IsGenerated: Regex.IsMatch(argsText, @"\b(?:sa\.)?(?:Identity|Computed)\s*\(")));
                         break;
                     }
 
@@ -136,7 +142,10 @@ public sealed partial class PythonMigrationParser : IMigrationParser
                                 Table: strArgs.ElementAtOrDefault(0),
                                 Column: strArgs.ElementAtOrDefault(1),
                                 IsNullable: Regex.IsMatch(argsText, @"\bnullable\s*=\s*False\b") ? false : null,
-                                SuppressedRules: suppressed));
+                                SuppressedRules: suppressed,
+                                ColumnType: KeywordValue(argsText, "type_"),
+                                OldColumnType: KeywordValue(argsText, "existing_type"),
+                                OldIsNullable: KeywordValue(argsText, "existing_nullable") switch { "True" => true, "False" => false, _ => null }));
                         }
 
                         break;
@@ -276,7 +285,49 @@ public sealed partial class PythonMigrationParser : IMigrationParser
             HasDownOperations: hasDownOps,
             DownThrowsNotSupported: downThrows,
             FileLevelSuppressedRules: fileSuppressed,
-            SupportsDownRollback: true);
+            SupportsDownRollback: true)
+        {
+            RevisionId = AlembicAssignmentRegex("revision").Match(content) is { Success: true } rev
+                ? ExtractQuotedStrings(rev.Groups["v"].Value).FirstOrDefault()
+                : null,
+            Parents = AlembicAssignmentRegex("down_revision").Match(content) is { Success: true } down
+                ? ExtractQuotedStrings(down.Groups["v"].Value)
+                : [],
+            HasBranchLabels = AlembicAssignmentRegex("branch_labels").Match(content) is { Success: true } labels
+                              && labels.Groups["v"].Value.Trim() is var value && value != "None" && value.Length > 0
+                              && value is not ("()" or "[]")
+        };
+    }
+
+    /// <summary>
+    /// A module-level Alembic assignment such as <c>down_revision = "a1"</c>, <c>down_revision: Union[str, None] = None</c>
+    /// or a merge's <c>down_revision = ("a1", "b2")</c>, possibly spanning lines.
+    /// </summary>
+    private static Regex AlembicAssignmentRegex(string name)
+        => new($@"(?m)^{name}\s*(?::[^=\n]+)?=\s*(?<v>\([^)]*\)|\[[^\]]*\]|[^\n#]+)");
+
+    /// <summary>The <c>(app, name)</c> tuples of a Django <c>dependencies = [...]</c> or <c>replaces = [...]</c> list, as <c>app/name</c>.</summary>
+    private static List<string> DjangoMigrationTuples(string content, string listName)
+    {
+        var start = Regex.Match(content, $@"(?m)^\s*{listName}\s*=\s*\[");
+        if (!start.Success)
+        {
+            return [];
+        }
+
+        var depth = 0;
+        var end = start.Index + start.Length - 1;
+        for (; end < content.Length; end++)
+        {
+            if (content[end] == '[') depth++;
+            else if (content[end] == ']' && --depth == 0) break;
+        }
+
+        var list = content[(start.Index + start.Length)..Math.Min(end, content.Length)];
+        // Tuples may span lines and end with a trailing comma: ("app",\n "0002_name",\n).
+        return Regex.Matches(list, @"\(\s*['""](?<app>[^'""]+)['""]\s*,\s*['""](?<name>[^'""]+)['""]\s*,?\s*\)")
+            .Select(m => $"{m.Groups["app"].Value}/{m.Groups["name"].Value}")
+            .ToList();
     }
 
     private static MigrationDocument ParseDjangoMigration(
@@ -330,6 +381,7 @@ public sealed partial class PythonMigrationParser : IMigrationParser
                     var col = ExtractNamedPyString(argsText, "name");
                     var isNullable = Regex.IsMatch(argsText, @"\bnull\s*=\s*True\b");
                     var hasDefault = Regex.IsMatch(argsText, @"\b(?:default|db_default)\s*=(?!\s*None)");
+                    var (defaultExpr, defaultIsSql) = DjangoDefault(argsText);
 
                     operations.Add(new MigrationOperation(
                         Kind: OperationKind.AddColumn,
@@ -338,7 +390,10 @@ public sealed partial class PythonMigrationParser : IMigrationParser
                         Column: col,
                         IsNullable: isNullable,
                         HasDefaultValue: hasDefault,
-                        SuppressedRules: suppressed));
+                        SuppressedRules: suppressed,
+                        DefaultExpression: defaultExpr,
+                        DefaultIsSql: defaultIsSql,
+                        IsGenerated: Regex.IsMatch(argsText, @"models\.(?:Small|Big)?AutoField\s*\(|models\.GeneratedField\s*\([\s\S]*db_persist\s*=\s*True")));
 
                     if (Regex.IsMatch(argsText, @"models\.ForeignKey\s*\(") && !Regex.IsMatch(argsText, @"\bdb_index\s*=\s*False\b"))
                     {
@@ -492,7 +547,14 @@ public sealed partial class PythonMigrationParser : IMigrationParser
             HasDownOperations: !hasIrreversibleRunSql,
             DownThrowsNotSupported: false,
             FileLevelSuppressedRules: fileSuppressed,
-            SupportsDownRollback: hasIrreversibleRunSql);
+            SupportsDownRollback: hasIrreversibleRunSql)
+        {
+            // Dependencies and replaces stay as app/name: which app label is this app's own is settled across the
+            // whole migrations folder (see MigrationGraph), since it can differ from the folder name.
+            RevisionId = migrationName,
+            Parents = DjangoMigrationTuples(content, "dependencies"),
+            Replaces = DjangoMigrationTuples(content, "replaces")
+        };
     }
 
     private static (string Body, int BodyStartOffset, int DefLine) ExtractPythonDefBody(
@@ -724,6 +786,109 @@ public sealed partial class PythonMigrationParser : IMigrationParser
 
     private static bool IsManyToManyField(string argsText)
         => Regex.IsMatch(argsText, @"\bfield\s*=\s*(?:models\.)?ManyToManyField\s*\(");
+
+    /// <summary>The source text of a keyword argument's value, e.g. <c>sa.String(length=100)</c> for <c>type_</c>.</summary>
+    private static string? KeywordValue(string argsText, string name)
+    {
+        var m = Regex.Match(argsText, $@"(?<![\w.]){name}\s*=(?!=)\s*");
+        if (!m.Success)
+        {
+            return null;
+        }
+
+        var depth = 0;
+        char? quote = null;
+        var i = m.Index + m.Length;
+        for (; i < argsText.Length; i++)
+        {
+            var c = argsText[i];
+            if (quote is not null)
+            {
+                if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c == quote)
+                {
+                    quote = null;
+                }
+
+                continue;
+            }
+
+            if (c is '\'' or '"')
+            {
+                quote = c;
+            }
+            else if (c is '(' or '[' or '{')
+            {
+                depth++;
+            }
+            else if (c is ')' or ']' or '}')
+            {
+                if (depth == 0)
+                {
+                    break;
+                }
+
+                depth--;
+            }
+            else if (c == ',' && depth == 0)
+            {
+                break;
+            }
+        }
+
+        var value = argsText[(m.Index + m.Length)..i].Trim();
+        return value.Length == 0 ? null : value;
+    }
+
+    /// <summary>
+    /// Alembic <c>server_default</c>: a plain string is rendered as a quoted literal; <c>sa.text(...)</c>,
+    /// <c>sa.literal_column(...)</c> and <c>sa.func.x()</c> are SQL the database evaluates.
+    /// </summary>
+    private static (string? Expression, bool IsSql) AlembicServerDefault(string argsText)
+    {
+        var value = KeywordValue(argsText, "server_default");
+        if (value is null or "None")
+        {
+            return (null, false);
+        }
+
+        var text = Regex.Match(value, $@"^(?:\w+\.)*(?:text|literal_column)\s*\(\s*{PyStr}");
+        if (text.Success)
+        {
+            return (text.Groups[1].Value, true);
+        }
+
+        var func = Regex.Match(value, @"^(?:\w+\.)*func\.(?<name>\w+)\s*\(");
+        return func.Success ? ($"{func.Groups["name"].Value}()", true) : (value, false);
+    }
+
+    /// <summary>
+    /// Django <c>default=</c> is computed once in Python and written as a literal; <c>db_default=</c> is evaluated by
+    /// the database (Django 5.0+), so <c>Now()</c> and <c>RandomUUID()</c> map to their SQL.
+    /// </summary>
+    private static (string? Expression, bool IsSql) DjangoDefault(string argsText)
+    {
+        var dbDefault = KeywordValue(argsText, "db_default");
+        if (dbDefault is not null and not "None")
+        {
+            var name = Regex.Match(dbDefault, @"^(?:[\w.]+\.)?(?<name>\w+)\s*\(").Groups["name"].Value;
+            // Only Django's database functions run in the database; Decimal(0), {} or datetime(...) are Python values.
+            return name switch
+            {
+                "Now" => ("now()", true),
+                "RandomUUID" => ("gen_random_uuid()", true),
+                "Random" => ("random()", true),
+                "Func" or "RawSQL" => ($"{name}()", true),
+                _ => (dbDefault, false)
+            };
+        }
+
+        var value = KeywordValue(argsText, "default");
+        return value is null or "None" ? (null, false) : (value, false);
+    }
 
     private static string? ExtractNamedPyString(string argsText, string paramName)
     {

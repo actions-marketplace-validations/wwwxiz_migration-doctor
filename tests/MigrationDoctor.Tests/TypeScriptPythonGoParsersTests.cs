@@ -1,3 +1,4 @@
+using MigrationDoctor.Models;
 using MigrationDoctor.Parsers;
 using MigrationDoctor.Rules;
 using Xunit;
@@ -306,5 +307,34 @@ public sealed class TypeScriptPythonGoParsersTests
         var report = _engine.Analyze("/repo", [doc]);
 
         Assert.Equal(expectMd012, report.Hazards.Any(h => h.Code == "MD012"));
+    }
+
+    [Fact]
+    public void Apostrophes_InComments_DoNotHideTheEndOfUp()
+    {
+        // Directus 20230927A-themes.ts: three apostrophes in a comment used to swallow down() into up().
+        var doc = new TypeScriptMigrationParser().Parse("/repo", "/repo/migrations/20230927A-themes.ts", """
+            import type { Knex } from 'knex';
+
+            export async function up(knex: Knex): Promise<void> {
+                /**
+                 * Knex doesn't support it (you'll see), so we'll do it by hand { not code }
+                 */
+                // and here's another
+                await knex.schema.alterTable('users', (table) => {
+                    table.string('appearance');
+                });
+            }
+
+            export async function down(knex: Knex): Promise<void> {
+                await knex.schema.alterTable('users', (table) => {
+                    table.renameColumn('appearance', 'theme');
+                    table.dropColumn('theme_dark');
+                });
+            }
+            """)!;
+
+        Assert.DoesNotContain(doc.Operations, o => o.Kind is OperationKind.RenameColumn or OperationKind.DropColumn);
+        Assert.Contains(doc.Operations, o => o.Kind == OperationKind.AddColumn && o.Column == "appearance");
     }
 }

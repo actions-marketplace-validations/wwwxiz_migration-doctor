@@ -42,7 +42,7 @@ public static class ConfigLoader
         return Parse(File.ReadAllText(configPath), configPath);
     }
 
-    private static readonly string[] KnownKeys = ["ignoreRules", "ignorePaths", "database", "requireSuppressionReason", "$schema"];
+    private static readonly string[] KnownKeys = ["ignoreRules", "ignorePaths", "rules", "database", "requireSuppressionReason", "$schema"];
 
     /// <summary>
     /// Parses and validates config JSON. Unknown keys, unknown rule codes and wrong value types are errors,
@@ -71,6 +71,7 @@ public static class ConfigLoader
             List<string> ignoreRules = [], ignorePaths = [];
             var database = DatabaseEngine.Auto;
             var requireReason = false;
+            var ruleLevels = new Dictionary<string, RuleLevel>(StringComparer.OrdinalIgnoreCase);
             var knownCodes = MigrationRuleEngine.CreateDefaultRules().Select(r => r.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             foreach (var prop in doc.RootElement.EnumerateObject())
@@ -89,6 +90,9 @@ public static class ConfigLoader
                         break;
                     case "ignorePaths":
                         ignorePaths = ReadStrings(prop, configPath);
+                        break;
+                    case "rules":
+                        ruleLevels = ReadRuleLevels(prop, configPath, knownCodes);
                         break;
                     case "database":
                         if (prop.Value.ValueKind != JsonValueKind.String || !DatabaseEngineNames.TryParse(prop.Value.GetString(), out database))
@@ -120,8 +124,51 @@ public static class ConfigLoader
                 }
             }
 
-            return new MigrationDoctorConfig(ignoreRules, ignorePaths, database, requireReason);
+            foreach (var code in ignoreRules)
+            {
+                if (ruleLevels.TryGetValue(code, out var level) && level != RuleLevel.Off)
+                {
+                    throw new ConfigException(configPath,
+                        $"{code.ToUpperInvariant()} is in \"ignoreRules\" and also set to \"{level.ToString().ToLowerInvariant()}\" in \"rules\"; keep one.");
+                }
+            }
+
+            return new MigrationDoctorConfig(ignoreRules, ignorePaths, database, requireReason, ruleLevels);
         }
+    }
+
+    private static Dictionary<string, RuleLevel> ReadRuleLevels(JsonProperty prop, string configPath, HashSet<string> knownCodes)
+    {
+        const string levels = "off, info, warning, error";
+        if (prop.Value.ValueKind != JsonValueKind.Object)
+        {
+            throw new ConfigException(configPath, $"\"rules\" must be an object of rule code to level, e.g. {{ \"MD008\": \"warning\" }} (levels: {levels}).");
+        }
+
+        var result = new Dictionary<string, RuleLevel>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rule in prop.Value.EnumerateObject())
+        {
+            if (!knownCodes.Contains(rule.Name))
+            {
+                throw new ConfigException(configPath,
+                    $"unknown rule '{rule.Name}' in \"rules\". Known rules: {string.Join(", ", knownCodes.Order())}.");
+            }
+
+            var text = rule.Value.ValueKind == JsonValueKind.String ? rule.Value.GetString()!.Trim().ToLowerInvariant() : null;
+            RuleLevel? level = text switch
+            {
+                "off" => RuleLevel.Off,
+                "info" => RuleLevel.Info,
+                "warning" => RuleLevel.Warning,
+                "error" => RuleLevel.Error,
+                _ => null
+            };
+            result[rule.Name.ToUpperInvariant()] = level
+                ?? throw new ConfigException(configPath,
+                    $"\"rules\": {rule.Name} must be one of: {levels} (got {rule.Value.GetRawText()}).");
+        }
+
+        return result;
     }
 
     private static List<string> ReadStrings(JsonProperty prop, string configPath)

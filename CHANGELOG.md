@@ -5,6 +5,48 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-14
+
+### Added
+- Default-expression model: every parser now keeps the column default it finds (`DefaultExpression`) and how the database evaluates it (`DefaultKind`: Constant, NonVolatile, Volatile, Unknown, following PostgreSQL's volatility categories). Literal defaults (EF `defaultValue`, FluentMigrator `WithDefaultValue`, Django `default=`, Knex `defaultTo(0)`) are constants; SQL defaults (EF `defaultValueSql`, `WithDefault(SystemMethods.*)`, Alembic `server_default=sa.text(...)`/`sa.func.*`, Django `db_default=`, `knex.fn.now()`/`knex.raw(...)`, TypeORM `default`, SQL `DEFAULT ...`) are classified.
+- Identity, serial and stored generated columns are recognised in SQL, EF Core (Npgsql/SQL Server identity annotations, stored `computedColumnSql`), FluentMigrator `.Identity()`, Alembic `sa.Identity()`/`sa.Computed()`, Django `AutoField`/stored `GeneratedField` and TypeORM `isGenerated`.
+- **MD003 on PostgreSQL:** adding a column with a volatile or unknown default, or an identity/serial/stored generated column, is a warning: it rewrites the table under an ACCESS EXCLUSIVE lock.
+- **MD003 on SQL Server:** a `NOT NULL` column with a constant default is reported as info stating it is online only on Enterprise edition / Azure SQL; a per-row default such as `NEWID()` is a warning.
+- **MD003 / MD005 on MySQL:** `ALGORITHM=INSTANT` or `ALGORITHM=INPLACE, LOCK=NONE` lowers them to info; `ALGORITHM=COPY` or `LOCK=SHARED|EXCLUSIVE` raises MD005 to error.
+- **MD005 on SQL Server:** `ALTER COLUMN ... WITH (ONLINE = ON)` lowers it to info.
+- **MD005 on PostgreSQL:** widening `varchar(n)` to a longer `varchar` or `text` is not flagged when the old type is known (EF Core `oldType`, Alembic `existing_type`) and the collation and nullability don't tighten.
+
+### Fixed
+- TypeScript/JavaScript (and Go) migrations: an apostrophe or brace inside a `//` or `/* */` comment could hide the end of `up()`, so operations in `down()` were reported as if they ran on upgrade. Found on Directus, where 19 such findings came from `down()`.
+- MD013 no longer reports "duplicate version" for EF Core, Knex, TypeORM or Prisma, which record each migration by its full name, so two files sharing a timestamp prefix (Directus `20211103A-…` / `20211103B-…`) don't conflict. The check stays for golang-migrate, Goose, FluentMigrator and Drizzle.
+- Dated version prefixes such as `2022-03-14-12-33-name` are read as one version (202203141233) instead of the year alone.
+- MD013's duplicate-version check parsed every sibling's version for every migration (O(n²)), adding about 0.4 s to a 576-file scan; versions are now parsed once per set.
+
+### Changed
+- MD003's display name is now "Non-Nullable or Table-Rewriting Column Addition" (was "Non-Nullable Column Without Default"), and its SARIF short description changed to match. The rule code `MD003` is unchanged, so suppressions, `rules` settings and SARIF `ruleId` matching keep working; only tools that match on the rule's name or description text are affected.
+- With `database: auto` and no detected engine, findings are identical to 2.5.0. On the six-project benchmark the only changes are 4 Bitwarden PostgreSQL findings (1 added, 3 removed), listed in `docs/benchmark-diff-v2.6.0.md`.
+
+## [2.5.0] - 2026-12-14
+
+### Added
+- Cross-file context (`AnalysisContext`): under `--since-ref`, a table created by a migration the diff adds counts as new for later migrations in the same folder, so MD003, MD005, MD009 and MD011 no longer flag it. Modified and renamed migrations (`git diff -M`, forced on) are treated as deployed. Without `--since-ref`, behaviour is unchanged.
+- Under `--since-ref`, the other migrations in each changed migration's folder are read as context; findings are still reported only for changed files.
+- **MD013 Migration Ordering Conflict**: several heads in an Alembic or Django migration graph (merge revisions, multi-line dependency tuples, other apps' dependencies, squashed `replaces` and Alembic `branch_labels` are handled), duplicate versions in EF Core, FluentMigrator (`[Migration(n)]`), Knex, TypeORM, Goose (SQL and Go share one namespace), golang-migrate, Prisma and Drizzle, and, under `--since-ref`, an added migration older than ones already on the base branch.
+
+### Fixed
+- Alembic merge revisions and other files that don't mention "alembic" in lowercase (e.g. only "used by Alembic.") are now recognised; Superset's history has 96 of them.
+
+## [2.4.0] - 2026-12-14
+
+### Added
+- `rules` config setting: a level per rule (`off`, `info`, `warning`, `error`). `off` is the same as `ignoreRules`; findings lowered to `warning` still fail under `--strict`. Unknown codes or levels, and a rule both ignored and given a level, are config errors.
+- Suppression expiry: `migration-doctor-ignore: MD001 until=2027-03-01 -- reason`. From that date the finding is reported again, with a note saying the suppression expired; an invalid date never suppresses. This makes builds time-dependent by design: a run can start failing on the expiry date with no code change.
+- Per-project database auto-detection for `database: auto` (the default), from EF Core model snapshots and provider packages, `schema.prisma`, `package.json`, `go.mod`, `alembic.ini`, Django settings, `requirements.txt` and `pyproject.toml`. Each group of files is reported with its engine and where it came from (terminal, Markdown and JSON `databaseDetections`); a folder naming several engines stays engine-neutral.
+- `docs/spec-roadmap-2026.md`: the locked three-phase roadmap spec.
+
+### Fixed
+- A file-level `migration-doctor-ignore` for MD008 now counts towards "Suppressed" and follows `requireSuppressionReason`, like every other rule.
+
 ## [2.3.1] - 2026-12-14
 
 ### Added
