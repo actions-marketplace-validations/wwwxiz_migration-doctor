@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using MigrationDoctor.Models;
+using System.Text.RegularExpressions;
 using OperationKind = MigrationDoctor.Models.OperationKind;
 
 namespace MigrationDoctor.Parsers;
@@ -127,7 +128,13 @@ public sealed class FluentMigratorRoslynParser : IMigrationParser
             Operations: operations,
             HasDownOperations: hasDownOps,
             DownThrowsNotSupported: downThrowsNotSupported,
-            FileLevelSuppressedRules: fileSuppressed);
+            FileLevelSuppressedRules: fileSuppressed)
+        {
+            // [Migration(20240101120000)] or [Migration(42, "description")]: the version FluentMigrator runs by.
+            DeclaredVersion = Regex.Match(migrationClass.AttributeLists.ToString(), @"\bMigration(?:Attribute)?\s*\(\s*(?<v>\d+)") is { Success: true } v
+                ? v.Groups["v"].Value
+                : null
+        };
     }
 
     private static string? GetMatchedBaseClass(ClassDeclarationSyntax cls)

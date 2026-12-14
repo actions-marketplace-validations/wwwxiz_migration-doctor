@@ -137,6 +137,52 @@ public sealed record MigrationDocument(
     /// "config", or why it stayed generic. Null when nothing was found.
     /// </summary>
     public string? DatabaseSource { get; init; }
+
+    /// <summary>How the file changed relative to <c>--since-ref</c>; <see cref="ChangeKind.NotDiffed"/> on a full scan.</summary>
+    public ChangeKind Change { get; init; } = ChangeKind.NotDiffed;
+
+    /// <summary>
+    /// False for a migration that was read only as context (a sibling of a changed migration under <c>--since-ref</c>):
+    /// rules don't report on it, but it informs cross-file checks such as migration heads and versions.
+    /// </summary>
+    public bool InScope { get; init; } = true;
+
+    /// <summary>
+    /// The migration's own id in a dependency graph (Alembic <c>revision</c>, Django migration name). Null for
+    /// frameworks that order migrations by version number instead.
+    /// </summary>
+    public string? RevisionId { get; init; }
+
+    /// <summary>Graph parents (Alembic <c>down_revision</c>, same-app Django <c>dependencies</c>); two or more for a merge migration.</summary>
+    public IReadOnlyList<string> Parents { get; init; } = [];
+
+    /// <summary>Migrations a Django squashed migration replaces (<c>replaces</c>).</summary>
+    public IReadOnlyList<string> Replaces { get; init; } = [];
+
+    /// <summary>True when an Alembic migration declares <c>branch_labels</c>: several heads are then intentional.</summary>
+    public bool HasBranchLabels { get; init; }
+
+    /// <summary>A version stated in the migration itself (FluentMigrator <c>[Migration(n)]</c>); otherwise it comes from the file name.</summary>
+    public string? DeclaredVersion { get; init; }
+}
+
+/// <summary>How a migration file changed relative to the <c>--since-ref</c> base.</summary>
+public enum ChangeKind
+{
+    /// <summary>Full scan: no diff was taken.</summary>
+    NotDiffed,
+
+    /// <summary>A new file in the diff (<c>git diff --diff-filter=A</c>).</summary>
+    Added,
+
+    /// <summary>An existing file whose content changed: it is (or may be) already deployed.</summary>
+    Modified,
+
+    /// <summary>An existing file that was moved or renamed: already deployed, not new.</summary>
+    Renamed,
+
+    /// <summary>Not in the diff: read only as context.</summary>
+    Unchanged
 }
 
 /// <summary>One group of scanned files that share an engine and the source it was taken from.</summary>

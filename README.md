@@ -107,6 +107,13 @@ migration-doctor check . --format json
 migration-doctor check . --format sarif > migration-doctor.sarif
 ```
 
+**What `--since-ref` sees.** Findings are reported only for migrations the pull request adds or changes. The other migrations in the same folder are still read, so cross-file checks work:
+- A table created by a migration the pull request **adds** counts as new for its later migrations. Indexing it, adding a unique constraint or a `NOT NULL` column is then not flagged.
+- A migration that was only modified or renamed is already deployed, so its tables are not new.
+- MD013 sees the existing migration graph and versions.
+
+Each framework's migrations folder is checked on its own, so services in a monorepo and Django apps never share state.
+
 ### Safe Expand-Contract Example (Before → After)
 
 ```diff
@@ -181,7 +188,7 @@ Annotate exact migration lines directly on Pull Request diffs:
 
 ---
 
-## Built-in Zero-Downtime Rules (`MD001`–`MD012`)
+## Built-in Zero-Downtime Rules (`MD001`–`MD013`)
 
 | Code | Name | Severity | Description |
 | --- | --- | --- | --- |
@@ -197,6 +204,7 @@ Annotate exact migration lines directly on Pull Request diffs:
 | `MD010` | Destructive Constraint Drop | Error | Flags dropping Primary Keys or Unique/integrity constraints in-place. |
 | `MD011` | Unique Constraint on Existing Table | Warning | Flags adding unvalidated `UNIQUE` constraints/indexes on existing tables without prior deduplication. |
 | `MD012` | Mixed Schema DDL & Data Backfill | Warning | Flags combining `ALTER TABLE` schema DDL with data backfill DML (`INSERT`/`UPDATE`/`DELETE`) in one transactional migration. |
+| `MD013` | Migration Ordering Conflict | Error / Warning | Flags unmerged Alembic or Django branches (several heads; merge and squashed migrations are understood), and two migrations with the same version. With `--since-ref`, also warns when a new migration's version sorts before migrations already on the base branch. |
 
 ### Capability Matrix
 
@@ -216,10 +224,12 @@ What each framework's parser detects. Every cell was checked with a probe migrat
 | MD010 Drop primary key / unique | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ ³ | ✅ | ✅ |
 | MD011 Unique on existing table | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | MD012 Backfill with schema change | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD013 Ordering conflict | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ ⁴ |
 
 1. Django `AlterField` is reported as info, because whether it changes the database depends on the previous field definition; check it with `manage.py sqlmigrate`.
 2. Prisma and Drizzle have no down migrations, so there is nothing to check.
 3. Django `RemoveConstraint` doesn't say what kind of constraint it drops, so the kind is inferred from its name (`uq_`, `_pkey`, `ck_` and so on); check constraints are not flagged.
+4. Prisma, Drizzle, golang-migrate and Goose `.sql` files; DbUp-style scripts have no version, so they are not checked.
 
 Parsing method: EF Core and FluentMigrator are read with the Roslyn C# compiler, so formatting, named arguments and chained calls don't matter. The other frameworks are read with patterns over the source, so a table or column name held in a variable is reported without the name. Only MD009 adjusts to the configured `database` today: it is skipped on MySQL and SQLite and gives PostgreSQL- or SQL Server-specific fixes.
 

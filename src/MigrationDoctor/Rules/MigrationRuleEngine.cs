@@ -28,7 +28,8 @@ public sealed class MigrationRuleEngine
         new NonConcurrentIndexCreationRule(),
         new DestructiveConstraintDropRule(),
         new UniqueConstraintOnExistingTableRule(),
-        new MixedDdlAndDataBackfillRule()
+        new MixedDdlAndDataBackfillRule(),
+        new MigrationOrderingRule()
     ];
 
     /// <param name="today">The date suppression expiry is checked against; defaults to today (UTC).</param>
@@ -49,14 +50,19 @@ public sealed class MigrationRuleEngine
             ? documents
             : documents.Select(d => d with { Database = configured, DatabaseSource = config!.DatabaseOrigin == "config" ? "from config" : $"from {config.DatabaseOrigin}" }).ToList();
 
+        // Cross-file state is built from every document, including context-only ones (siblings of a changed
+        // migration under --since-ref); rules report only on documents in scope.
+        var context = new AnalysisContext(docs, diffScoped: docs.Any(d => d.Change != ChangeKind.NotDiffed));
+        var scoped = docs.Where(d => d.InScope).ToList();
+
         var date = today ?? DateOnly.FromDateTime(DateTime.UtcNow);
         var requireReason = config?.RequireSuppressionReason == true;
 
         List<MigrationHazard> Evaluate(SuppressionOptions options)
         {
             using var _ = RuleSuppression.Use(options);
-            return docs
-                .SelectMany(doc => activeRules.SelectMany(rule => rule.Evaluate(doc)))
+            return scoped
+                .SelectMany(doc => activeRules.SelectMany(rule => rule.Evaluate(doc, context)))
                 .Distinct() // records compare by value: an identical finding repeated is pure noise
                 .ToList();
         }
@@ -107,7 +113,7 @@ public sealed class MigrationRuleEngine
             .ThenBy(h => h.Code, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var frameworks = documents
+        var frameworks = scoped
             .Select(d => $"{d.Framework} ({d.Language})")
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
@@ -116,15 +122,15 @@ public sealed class MigrationRuleEngine
         return new MigrationReport(
             RootDirectory: rootDirectory,
             TimestampUtc: DateTimeOffset.UtcNow,
-            FilesScanned: documents.Count,
-            TotalOperations: documents.Sum(d => d.Operations.Count),
+            FilesScanned: scoped.Count,
+            TotalOperations: scoped.Sum(d => d.Operations.Count),
             FrameworksDetected: frameworks,
             Hazards: hazards)
         {
             Database = configured != DatabaseEngine.Auto
                 ? configured
-                : docs.Count > 0 && docs.All(d => d.Database == docs[0].Database) ? docs[0].Database : DatabaseEngine.Auto,
-            DatabaseDetections = docs
+                : scoped.Count > 0 && scoped.All(d => d.Database == scoped[0].Database) ? scoped[0].Database : DatabaseEngine.Auto,
+            DatabaseDetections = scoped
                 .GroupBy(d => (d.Database, d.DatabaseSource))
                 .Select(g => new DatabaseDetection(g.Key.Database, g.Key.DatabaseSource, g.Count()))
                 .OrderByDescending(d => d.Files)

@@ -89,6 +89,7 @@ public static class SarifReporter
         "MD010" => "Destructive primary key or unique constraint drop",
         "MD011" => "Unique constraint or unique index added on existing table",
         "MD012" => "Mixed schema DDL and data backfill DML in same migration",
+        "MD013" => "Migration ordering conflict: multiple heads, duplicate or out-of-order version",
         _ => "MigrationDoctor zero-downtime rule"
     };
 

@@ -33,7 +33,9 @@ public sealed partial class PythonMigrationParser : IMigrationParser
             return false;
         }
 
-        var isAlembic = content.Contains("alembic", StringComparison.Ordinal)
+        // Merge revisions often say only "used by Alembic." and have an empty upgrade(), so down_revision counts too.
+        var isAlembic = (content.Contains("alembic", StringComparison.OrdinalIgnoreCase)
+                         || Regex.IsMatch(content, @"(?m)^down_revision\b"))
                         && content.Contains("def upgrade(", StringComparison.Ordinal);
 
         var isDjango = content.Contains("migrations.Migration", StringComparison.Ordinal)
@@ -276,7 +278,49 @@ public sealed partial class PythonMigrationParser : IMigrationParser
             HasDownOperations: hasDownOps,
             DownThrowsNotSupported: downThrows,
             FileLevelSuppressedRules: fileSuppressed,
-            SupportsDownRollback: true);
+            SupportsDownRollback: true)
+        {
+            RevisionId = AlembicAssignmentRegex("revision").Match(content) is { Success: true } rev
+                ? ExtractQuotedStrings(rev.Groups["v"].Value).FirstOrDefault()
+                : null,
+            Parents = AlembicAssignmentRegex("down_revision").Match(content) is { Success: true } down
+                ? ExtractQuotedStrings(down.Groups["v"].Value)
+                : [],
+            HasBranchLabels = AlembicAssignmentRegex("branch_labels").Match(content) is { Success: true } labels
+                              && labels.Groups["v"].Value.Trim() is var value && value != "None" && value.Length > 0
+                              && value is not ("()" or "[]")
+        };
+    }
+
+    /// <summary>
+    /// A module-level Alembic assignment such as <c>down_revision = "a1"</c>, <c>down_revision: Union[str, None] = None</c>
+    /// or a merge's <c>down_revision = ("a1", "b2")</c>, possibly spanning lines.
+    /// </summary>
+    private static Regex AlembicAssignmentRegex(string name)
+        => new($@"(?m)^{name}\s*(?::[^=\n]+)?=\s*(?<v>\([^)]*\)|\[[^\]]*\]|[^\n#]+)");
+
+    /// <summary>The <c>(app, name)</c> tuples of a Django <c>dependencies = [...]</c> or <c>replaces = [...]</c> list, as <c>app/name</c>.</summary>
+    private static List<string> DjangoMigrationTuples(string content, string listName)
+    {
+        var start = Regex.Match(content, $@"(?m)^\s*{listName}\s*=\s*\[");
+        if (!start.Success)
+        {
+            return [];
+        }
+
+        var depth = 0;
+        var end = start.Index + start.Length - 1;
+        for (; end < content.Length; end++)
+        {
+            if (content[end] == '[') depth++;
+            else if (content[end] == ']' && --depth == 0) break;
+        }
+
+        var list = content[(start.Index + start.Length)..Math.Min(end, content.Length)];
+        // Tuples may span lines and end with a trailing comma: ("app",\n "0002_name",\n).
+        return Regex.Matches(list, @"\(\s*['""](?<app>[^'""]+)['""]\s*,\s*['""](?<name>[^'""]+)['""]\s*,?\s*\)")
+            .Select(m => $"{m.Groups["app"].Value}/{m.Groups["name"].Value}")
+            .ToList();
     }
 
     private static MigrationDocument ParseDjangoMigration(
@@ -492,7 +536,14 @@ public sealed partial class PythonMigrationParser : IMigrationParser
             HasDownOperations: !hasIrreversibleRunSql,
             DownThrowsNotSupported: false,
             FileLevelSuppressedRules: fileSuppressed,
-            SupportsDownRollback: hasIrreversibleRunSql);
+            SupportsDownRollback: hasIrreversibleRunSql)
+        {
+            // Dependencies and replaces stay as app/name: which app label is this app's own is settled across the
+            // whole migrations folder (see MigrationGraph), since it can differ from the folder name.
+            RevisionId = migrationName,
+            Parents = DjangoMigrationTuples(content, "dependencies"),
+            Replaces = DjangoMigrationTuples(content, "replaces")
+        };
     }
 
     private static (string Body, int BodyStartOffset, int DefLine) ExtractPythonDefBody(

@@ -9,6 +9,13 @@ namespace MigrationDoctor.Services;
 public static class GitDiffFilter
 {
     public static HashSet<string> GetChangedFullPaths(string rootDir, string sinceRef)
+        => GetChanges(rootDir, sinceRef).Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Added, modified and renamed files since <paramref name="sinceRef"/>, by full path. Rename detection is forced
+    /// on (<c>-M</c>), so a moved migration is <see cref="Models.ChangeKind.Renamed"/>, never mistaken for a new one.
+    /// </summary>
+    public static Dictionary<string, Models.ChangeKind> GetChanges(string rootDir, string sinceRef)
     {
         var psi = new ProcessStartInfo
         {
@@ -21,7 +28,8 @@ public static class GitDiffFilter
         };
 
         psi.ArgumentList.Add("diff");
-        psi.ArgumentList.Add("--name-only");
+        psi.ArgumentList.Add("--name-status");
+        psi.ArgumentList.Add("-M");
         psi.ArgumentList.Add("--diff-filter=ACMR");
         psi.ArgumentList.Add($"{sinceRef}...HEAD");
 
@@ -41,7 +49,7 @@ public static class GitDiffFilter
         return ParseGitPaths(rootDir, stdout);
     }
 
-    private static HashSet<string> RunTwoDotFallback(string rootDir, string sinceRef, string firstError)
+    private static Dictionary<string, Models.ChangeKind> RunTwoDotFallback(string rootDir, string sinceRef, string firstError)
     {
         var psi = new ProcessStartInfo
         {
@@ -54,7 +62,8 @@ public static class GitDiffFilter
         };
 
         psi.ArgumentList.Add("diff");
-        psi.ArgumentList.Add("--name-only");
+        psi.ArgumentList.Add("--name-status");
+        psi.ArgumentList.Add("-M");
         psi.ArgumentList.Add("--diff-filter=ACMR");
         psi.ArgumentList.Add(sinceRef);
 
@@ -73,16 +82,29 @@ public static class GitDiffFilter
         return ParseGitPaths(rootDir, stdout);
     }
 
-    private static HashSet<string> ParseGitPaths(string rootDir, string stdout)
+    /// <summary>Parses <c>git diff --name-status</c> lines: <c>A\tpath</c>, <c>M\tpath</c>, <c>R087\told\tnew</c>.</summary>
+    public static Dictionary<string, Models.ChangeKind> ParseGitPaths(string rootDir, string stdout, string? gitRoot = null)
     {
         // Resolve the top-level git directory so relative git paths map accurately to full paths.
-        var gitRoot = TryGetGitTopLevel(rootDir) ?? rootDir;
-        var results = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        gitRoot ??= TryGetGitTopLevel(rootDir) ?? rootDir;
+        var results = new Dictionary<string, Models.ChangeKind>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var line in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
-            var full = Path.GetFullPath(Path.Combine(gitRoot, line));
-            results.Add(full);
+            var parts = line.Split('\t');
+            if (parts.Length < 2 || parts[0].Length == 0)
+            {
+                continue;
+            }
+
+            var kind = parts[0][0] switch
+            {
+                'A' or 'C' => Models.ChangeKind.Added, // a copy is a new file too
+                'R' => Models.ChangeKind.Renamed,
+                _ => Models.ChangeKind.Modified
+            };
+            var path = parts[^1].Trim(); // for a rename, the new path
+            results[Path.GetFullPath(Path.Combine(gitRoot, path))] = kind;
         }
 
         return results;

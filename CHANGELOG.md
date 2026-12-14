@@ -5,6 +5,16 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Cross-file context (`AnalysisContext`): under `--since-ref`, a table created by a migration the diff adds counts as new for later migrations in the same folder, so MD003, MD005, MD009 and MD011 no longer flag it. Modified and renamed migrations (`git diff -M`, forced on) are treated as deployed. Without `--since-ref`, behaviour is unchanged.
+- Under `--since-ref`, the other migrations in each changed migration's folder are read as context; findings are still reported only for changed files.
+- **MD013 Migration Ordering Conflict**: several heads in an Alembic or Django migration graph (merge revisions, multi-line dependency tuples, other apps' dependencies, squashed `replaces` and Alembic `branch_labels` are handled), duplicate versions in EF Core, FluentMigrator (`[Migration(n)]`), Knex, TypeORM, Goose (SQL and Go share one namespace), golang-migrate, Prisma and Drizzle, and, under `--since-ref`, an added migration older than ones already on the base branch.
+
+### Fixed
+- Alembic merge revisions and other files that don't mention "alembic" in lowercase (e.g. only "used by Alembic.") are now recognised; Superset's history has 96 of them.
+
 ## [2.4.0] - 2026-12-14
 
 ### Added

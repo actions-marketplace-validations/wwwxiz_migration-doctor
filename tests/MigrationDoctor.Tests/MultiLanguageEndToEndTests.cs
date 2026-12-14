@@ -1,3 +1,4 @@
+using MigrationDoctor.Models;
 using System.Diagnostics;
 using MigrationDoctor.Rules;
 using MigrationDoctor.Services;
@@ -199,11 +200,18 @@ public sealed class MultiLanguageEndToEndTests : IDisposable
         Assert.Equal(2, allDocs.Count);
         Assert.Contains(engine.Analyze(_tempGitRepo, allDocs).Hazards, h => h.Code == "MD002");
 
-        // --since-ref main scans ONLY 002_safe_add.sql -> 0 hazards!
+        // --since-ref main audits ONLY 002_safe_add.sql -> 0 hazards! The old migration in the same folder is read
+        // as context for cross-file checks, but nothing is reported on it.
         var (_, prDocs) = discovery.DiscoverAndParse(_tempGitRepo, sinceGitRef: "main");
-        var onlyNew = Assert.Single(prDocs);
+        var onlyNew = Assert.Single(prDocs, d => d.InScope);
         Assert.Equal("002_safe_add", onlyNew.MigrationName);
-        Assert.Empty(engine.Analyze(_tempGitRepo, prDocs).Hazards);
+        Assert.Equal(ChangeKind.Added, onlyNew.Change);
+        var context = Assert.Single(prDocs, d => !d.InScope);
+        Assert.Equal(ChangeKind.Unchanged, context.Change);
+
+        var report = engine.Analyze(_tempGitRepo, prDocs);
+        Assert.Equal(1, report.FilesScanned);
+        Assert.Empty(report.Hazards);
     }
 
     private void RunGit(params string[] args)

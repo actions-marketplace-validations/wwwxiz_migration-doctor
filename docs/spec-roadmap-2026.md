@@ -145,6 +145,13 @@ An explicit `database` in config or `--database` overrides detection for every f
 
 **Acceptance.** One fixture per framework for each check, plus no MD013 findings on the six benchmark repos' current heads.
 
+**Implementation notes (v2.5.0).**
+- A set is one framework family's migrations in one folder (Prisma: the `migrations` folder). Goose SQL and Go migrations share a family.
+- Django's own app label is the app folder name when dependencies use it, otherwise the label whose names most often match the folder's migrations.
+- Squashed migrations (`replaces`) stand in for the ones they replace. Alembic `branch_labels` disables the head check for that folder.
+- Under `--since-ref`, siblings of changed migrations are parsed as context (`InScope = false`) and never reported on.
+
+
 ---
 
 ## Phase 3: engine-aware rules (v2.6.0)

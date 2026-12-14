@@ -11,7 +11,7 @@ public sealed class DestructiveColumnDropRule : IMigrationRule
     public string Code => "MD001";
     public string Name => "Destructive Column Drop";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
         foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.DropColumn))
         {
@@ -48,7 +48,7 @@ public sealed class DestructiveTableDropRule : IMigrationRule
     public string Code => "MD002";
     public string Name => "Destructive Table Drop";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
         foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.DropTable))
         {
@@ -78,9 +78,9 @@ public sealed class NonNullableAddColumnWithoutDefaultRule : IMigrationRule
     public string Code => "MD003";
     public string Name => "Non-Nullable Column Without Default";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
-        var newlyCreatedTables = NewTables.In(document);
+        var newlyCreatedTables = context.NewTables(document);
 
         foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.AddColumn))
         {
@@ -114,7 +114,7 @@ public sealed class UnsafeRenameRule : IMigrationRule
     public string Code => "MD004";
     public string Name => "Unsafe Column or Table Rename";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
         foreach (var op in document.Operations.Where(o => o.Kind is OperationKind.RenameColumn or OperationKind.RenameTable))
         {
@@ -161,9 +161,9 @@ public sealed class LockingAlterColumnRule : IMigrationRule
     public string Code => "MD005";
     public string Name => "Potentially Locking Column Alteration";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
-        var newlyCreatedTables = NewTables.In(document);
+        var newlyCreatedTables = context.NewTables(document);
 
         foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.AlterColumn))
         {
@@ -216,7 +216,7 @@ public sealed partial class DangerousRawSqlRule : IMigrationRule
     [GeneratedRegex(@"\b(DELETE\s+FROM|UPDATE)\s+[A-Za-z0-9_\[\]""\.]+(?![\s\S]*\bWHERE\b)", RegexOptions.IgnoreCase)]
     private static partial Regex UnfilteredWriteRegex();
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
         foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.RawSql && !string.IsNullOrWhiteSpace(o.RawSql)))
         {
@@ -263,7 +263,7 @@ public sealed class UnindexedForeignKeyRule : IMigrationRule
     public string Code => "MD007";
     public string Name => "Foreign Key Without Supporting Index";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
         var indexes = document.Operations
             .Where(o => o.Kind == OperationKind.CreateIndex && !string.IsNullOrWhiteSpace(o.Table) && o.Columns is { Count: > 0 })
@@ -311,7 +311,7 @@ public sealed class IrreversibleMigrationRule : IMigrationRule
     public string Code => "MD008";
     public string Name => "Irreversible Migration (No Down Rollback)";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
         if (!document.SupportsDownRollback || document.Operations.Count == 0)
         {
@@ -350,7 +350,7 @@ public sealed class NonConcurrentIndexCreationRule : IMigrationRule
     public string Code => "MD009";
     public string Name => "Non-Concurrent Index Creation";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
         // MySQL/InnoDB builds secondary indexes online by default, and SQLite has no online build at all.
         if (document.Database is DatabaseEngine.MySql or DatabaseEngine.Sqlite)
@@ -358,10 +358,7 @@ public sealed class NonConcurrentIndexCreationRule : IMigrationRule
             yield break;
         }
 
-        var newlyCreatedTables = document.Operations
-            .Where(o => o.Kind == OperationKind.CreateTable && !string.IsNullOrWhiteSpace(o.Table))
-            .Select(o => o.Table!)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var newlyCreatedTables = context.NewTables(document);
 
         foreach (var idx in document.Operations.Where(o => o.Kind == OperationKind.CreateIndex && o.IsConcurrent == false))
         {
@@ -406,7 +403,7 @@ public sealed class DestructiveConstraintDropRule : IMigrationRule
     public string Code => "MD010";
     public string Name => "Destructive Constraint Drop";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
         foreach (var op in document.Operations.Where(o => o.Kind == OperationKind.DropConstraint))
         {
@@ -445,12 +442,9 @@ public sealed class UniqueConstraintOnExistingTableRule : IMigrationRule
     public string Code => "MD011";
     public string Name => "Unique Constraint on Existing Table";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
-        var newlyCreatedTables = document.Operations
-            .Where(o => o.Kind == OperationKind.CreateTable && !string.IsNullOrWhiteSpace(o.Table))
-            .Select(o => o.Table!)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var newlyCreatedTables = context.NewTables(document);
 
         var candidates = document.Operations.Where(o =>
             o.Kind == OperationKind.AddUniqueConstraint
@@ -500,7 +494,7 @@ public sealed class MixedDdlAndDataBackfillRule : IMigrationRule
     public string Code => "MD012";
     public string Name => "Mixed Schema DDL and Data Backfill";
 
-    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
         // An operation that may be a no-op in the database (Django AlterField) doesn't count on its own.
         var hasSchemaDdl = document.Operations.Any(o => SchemaAlteringKinds.Contains(o.Kind) && !o.RequiresPriorState);
@@ -532,6 +526,117 @@ public sealed class MixedDdlAndDataBackfillRule : IMigrationRule
 /// Tables created in the same migration are empty and unused by running app code, so changes to them
 /// are safe for zero-downtime deploys.
 /// </summary>
+/// <summary>
+/// MD013: Migration ordering conflicts. In Alembic and Django, two migrations that nothing depends on (two heads)
+/// mean branches that were never merged, and the migrate command refuses to run. In version-ordered frameworks, two
+/// migrations with one version collide, and a new migration whose version sorts before already-merged ones runs out
+/// of order or not at all.
+/// </summary>
+public sealed class MigrationOrderingRule : IMigrationRule
+{
+    public string Code => "MD013";
+    public string Name => "Migration Ordering Conflict";
+
+    public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
+    {
+        if (RuleSuppression.IsFileSuppressed(Code, document))
+        {
+            return [];
+        }
+
+        var family = MigrationSets.FamilyOf(document.Framework);
+        if (MigrationSets.IsGraph(family))
+        {
+            return Heads(document, context, family);
+        }
+
+        return MigrationSets.IsVersioned(family) ? Versions(document, context) : [];
+    }
+
+    private IEnumerable<MigrationHazard> Heads(MigrationDocument document, AnalysisContext context, string family)
+    {
+        var graph = context.GraphOf(document);
+        if (document.RevisionId is null || graph.HasBranchLabels)
+        {
+            yield break;
+        }
+
+        var heads = graph.Heads();
+        if (heads.Count < 2 || !heads.Contains(document))
+        {
+            yield break;
+        }
+
+        var otherHeads = heads.Where(h => h != document).Select(h => $"'{h.MigrationName}'").ToList();
+        var others = otherHeads.Count <= 3
+            ? string.Join(", ", otherHeads)
+            : $"{string.Join(", ", otherHeads.Take(3))} and {otherHeads.Count - 3} more";
+        yield return Hazard(
+            document,
+            HazardSeverity.Error,
+            "Multiple migration heads",
+            $"Migration branches were never merged: nothing depends on '{document.MigrationName}' or on {others}. "
+            + (family == "Alembic"
+                ? "`alembic upgrade head` refuses to run with several heads."
+                : "`manage.py migrate` refuses to run with conflicting leaf migrations."),
+            family == "Alembic"
+                ? "Create a merge revision: `alembic merge -m \"merge heads\" heads`, or point this migration's `down_revision` at the current head."
+                : "Create a merge migration: `python manage.py makemigrations --merge`, or make this migration depend on the current latest one.");
+    }
+
+    private IEnumerable<MigrationHazard> Versions(MigrationDocument document, AnalysisContext context)
+    {
+        if (MigrationSets.VersionOf(document) is not { } version)
+        {
+            yield break;
+        }
+
+        var set = context.SetOf(document);
+        var duplicates = set.Where(d => d.FilePath != document.FilePath && MigrationSets.VersionOf(d) == version).ToList();
+        if (duplicates.Count > 0)
+        {
+            yield return Hazard(
+                document,
+                HazardSeverity.Error,
+                $"Duplicate migration version {version}",
+                $"'{document.MigrationName}' has the same version as {string.Join(", ", duplicates.Select(d => $"'{d.MigrationName}'"))}. Only one of them can be recorded as applied, so the other is skipped or the run fails, depending on the tool.",
+                "Give this migration a new, later version (regenerate it, or rename its version prefix) so every migration in the folder has a unique version.");
+        }
+
+        if (!context.DiffScoped || document.Change != ChangeKind.Added)
+        {
+            yield break;
+        }
+
+        var newestMerged = set
+            .Where(d => d.Change is ChangeKind.Unchanged or ChangeKind.Modified or ChangeKind.Renamed)
+            .Select(d => (Doc: d, Version: MigrationSets.VersionOf(d)))
+            .Where(t => t.Version is { } v && v > version)
+            .OrderByDescending(t => t.Version)
+            .Select(t => t.Doc)
+            .FirstOrDefault();
+        if (newestMerged is not null)
+        {
+            yield return Hazard(
+                document,
+                HazardSeverity.Warning,
+                $"Migration '{document.MigrationName}' is older than already-merged migrations",
+                $"Its version {version} sorts before '{newestMerged.MigrationName}', which is already on the base branch. Databases that already ran the newer migrations will apply this one after them (EF Core, Knex, Prisma), reject it (Goose without -allow-missing) or never apply it (golang-migrate).",
+                "Regenerate the migration so its version is later than every migration on the base branch.");
+        }
+    }
+
+    private MigrationHazard Hazard(MigrationDocument document, HazardSeverity severity, string title, string message, string fix)
+        => new(
+            Code: Code,
+            Title: title,
+            Severity: severity,
+            FilePath: document.RelativePath,
+            LineNumber: Math.Max(1, document.ClassLineNumber),
+            Message: message,
+            ExpandContractFix: fix);
+}
+
 internal static class NewTables
 {
     public static HashSet<string> In(MigrationDocument document) =>
