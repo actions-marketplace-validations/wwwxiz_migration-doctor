@@ -110,6 +110,12 @@ public sealed class MigrationDiscovery
                || doc.Framework.Contains(filter, StringComparison.OrdinalIgnoreCase);
     }
 
+    private static readonly EnumerationOptions SafeEnumeration = new()
+    {
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint
+    };
+
     private MigrationDocument? TryParseFile(string rootDir, string filePath)
     {
         var ext = Path.GetExtension(filePath);
@@ -122,7 +128,16 @@ public sealed class MigrationDiscovery
             return null;
         }
 
-        var content = File.ReadAllText(filePath);
+        string content;
+        try
+        {
+            content = File.ReadAllText(filePath);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            return null;
+        }
+
         foreach (var parser in matchingParsers)
         {
             if (parser.CanParse(filePath, content))
@@ -148,19 +163,26 @@ public sealed class MigrationDiscovery
         {
             var current = stack.Pop();
 
-            foreach (var file in Directory.EnumerateFiles(current))
+            try
             {
-                files.Add(file);
-            }
-
-            foreach (var subDir in Directory.EnumerateDirectories(current))
-            {
-                var dirName = Path.GetFileName(subDir);
-                var relPath = Path.GetRelativePath(rootDir, subDir).Replace('\\', '/');
-                if (!ignoredDirs.Contains(dirName) && !ignoredDirs.Contains(relPath))
+                foreach (var file in Directory.EnumerateFiles(current, "*", SafeEnumeration))
                 {
-                    stack.Push(subDir);
+                    files.Add(file);
                 }
+
+                foreach (var subDir in Directory.EnumerateDirectories(current, "*", SafeEnumeration))
+                {
+                    var dirName = Path.GetFileName(subDir);
+                    var relPath = Path.GetRelativePath(rootDir, subDir).Replace('\\', '/');
+                    if (!ignoredDirs.Contains(dirName) && !ignoredDirs.Contains(relPath))
+                    {
+                        stack.Push(subDir);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                // Gracefully skip OS-protected or unreadable directories (e.g., System32/WebThreatDefSvc).
             }
         }
 
