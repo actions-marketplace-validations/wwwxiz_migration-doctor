@@ -1,3 +1,5 @@
+using MigrationDoctor.Models;
+
 namespace MigrationDoctor.Cli;
 
 public enum OutputFormat
@@ -18,7 +20,8 @@ public sealed record CliOptions(
     string? ConfigPath = null,
     string? SinceGitRef = null,
     string? Filter = null,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    DatabaseEngine? Database = null);
 
 /// <summary>
 /// Lightweight, zero-dependency CLI argument parser for MigrationDoctor.
@@ -43,6 +46,7 @@ public static class CliParser
         string? configPath = null;
         string? sinceRef = null;
         string? filter = null;
+        DatabaseEngine? database = null;
         var positionalCount = 0;
 
         for (var i = 0; i < args.Length; i++)
@@ -103,6 +107,20 @@ public static class CliParser
                 continue;
             }
 
+            if (arg is "--database")
+            {
+                if (i + 1 >= args.Length || !DatabaseEngineNames.TryParse(args[i + 1], out var parsed))
+                {
+                    var got = i + 1 < args.Length ? $" (got '{args[i + 1]}')" : "";
+                    return new CliOptions(command, targetPath, format, strict, false, false, configPath, sinceRef, filter,
+                        $"Invalid --database value{got}. Expected: {DatabaseEngineNames.Expected}.");
+                }
+
+                database = parsed;
+                i++;
+                continue;
+            }
+
             if (arg is "-f" or "--format")
             {
                 if (i + 1 >= args.Length)
@@ -139,6 +157,6 @@ public static class CliParser
             }
         }
 
-        return new CliOptions(command, targetPath, format, strict, showHelp, showVersion, configPath, sinceRef, filter);
+        return new CliOptions(command, targetPath, format, strict, showHelp, showVersion, configPath, sinceRef, filter, Database: database);
     }
 }

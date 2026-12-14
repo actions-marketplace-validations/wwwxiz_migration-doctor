@@ -158,6 +158,7 @@ jobs:
         with:
           path: '.'
           since-ref: 'origin/main'
+          database: 'postgresql' # optional: postgresql | sqlserver | mysql | sqlite
           strict: 'false'
           write-summary: 'true'
           comment-pr: 'true'
@@ -208,9 +209,20 @@ migration-doctor init .
 ```json
 {
   "ignoreRules": ["MD008"],
-  "ignorePaths": ["samples"]
+  "ignorePaths": ["samples"],
+  "database": "postgresql",
+  "requireSuppressionReason": true
 }
 ```
+
+| Setting | What it does |
+| --- | --- |
+| `ignoreRules` | Rule codes to turn off for the whole project. |
+| `ignorePaths` | Folders or files to skip. |
+| `database` | `postgresql`, `sqlserver`, `mysql` or `sqlite`. Tunes the rules to how that engine locks. For example, MD009 is skipped on MySQL, which builds indexes online by default, and its fix names the exact EF Core annotation for your engine. Without it, the advice is engine-neutral. `--database` on the command line overrides it. |
+| `requireSuppressionReason` | When `true`, an inline suppression only counts if it says why: `migration-doctor-ignore: MD001 -- column unused since v2.4`. A finding with a reasonless suppression stays in the report, with a note. |
+
+The file is checked strictly: a misspelled setting, an unknown rule code or a value of the wrong type stops the run with exit code 2 and names the problem, so a typo can't silently turn a check off. Reports also show how many findings inline suppressions are hiding.
 
 ---
 

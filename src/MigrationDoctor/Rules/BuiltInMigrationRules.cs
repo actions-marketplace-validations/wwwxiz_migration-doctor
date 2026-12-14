@@ -352,6 +352,12 @@ public sealed class NonConcurrentIndexCreationRule : IMigrationRule
 
     public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document)
     {
+        // MySQL/InnoDB builds secondary indexes online by default, and SQLite has no online build at all.
+        if (document.Database is DatabaseEngine.MySql or DatabaseEngine.Sqlite)
+        {
+            yield break;
+        }
+
         var newlyCreatedTables = document.Operations
             .Where(o => o.Kind == OperationKind.CreateTable && !string.IsNullOrWhiteSpace(o.Table))
             .Select(o => o.Table!)
@@ -376,8 +382,18 @@ public sealed class NonConcurrentIndexCreationRule : IMigrationRule
                 Severity: HazardSeverity.Warning,
                 FilePath: document.RelativePath,
                 LineNumber: idx.LineNumber,
-                Message: $"Creating an index on {table} without CONCURRENTLY / ONLINE = ON can block concurrent INSERT/UPDATE/DELETE traffic on large tables.",
-                ExpandContractFix: "Use `CREATE INDEX CONCURRENTLY` (PostgreSQL), `WITH (ONLINE = ON)` (SQL Server), `postgresql_concurrently=True` (Alembic), or `AddIndexConcurrently` (Django) outside a transaction.");
+                Message: document.Database switch
+                {
+                    DatabaseEngine.PostgreSql => $"A plain CREATE INDEX on PostgreSQL blocks INSERT/UPDATE/DELETE on {table} until the build finishes.",
+                    DatabaseEngine.SqlServer => $"An offline index build on SQL Server blocks writes to {table} until the build finishes.",
+                    _ => $"Creating an index on {table} without CONCURRENTLY / ONLINE = ON can block concurrent INSERT/UPDATE/DELETE traffic on large tables."
+                },
+                ExpandContractFix: document.Database switch
+                {
+                    DatabaseEngine.PostgreSql => "Use `CREATE INDEX CONCURRENTLY` outside a transaction: `.Annotation(\"Npgsql:CreatedConcurrently\", true)` (EF Core), `AddIndexConcurrently` with `atomic = False` (Django), `postgresql_concurrently=True` in an autocommit block (Alembic), or `-- +goose NO TRANSACTION` (Goose).",
+                    DatabaseEngine.SqlServer => "Build the index online: `WITH (ONLINE = ON)` in SQL, `.Annotation(\"SqlServer:Online\", true)` (EF Core), or `.WithOptions().Online()` (FluentMigrator). Online builds need Enterprise edition or Azure SQL.",
+                    _ => "Use `CREATE INDEX CONCURRENTLY` (PostgreSQL), `WITH (ONLINE = ON)` (SQL Server), `postgresql_concurrently=True` (Alembic), or `AddIndexConcurrently` (Django) outside a transaction. Set `database` in .migrationdoctor.json for engine-specific advice."
+                });
         }
     }
 }
@@ -528,16 +544,53 @@ internal static class NewTables
         => !string.IsNullOrWhiteSpace(table) && newTables.Contains(table);
 }
 
+/// <summary>How inline <c>migration-doctor-ignore</c> comments are applied during one evaluation.</summary>
+internal enum SuppressionMode
+{
+    /// <summary>Every suppression comment hides its findings.</summary>
+    Honor,
+
+    /// <summary>Suppressions are ignored, to count how many findings they hide.</summary>
+    Ignore,
+
+    /// <summary>Only suppressions that give a reason hide findings (<c>requireSuppressionReason</c>).</summary>
+    HonorOnlyWithReason
+}
+
 internal static class RuleSuppression
 {
+    private static readonly AsyncLocal<SuppressionMode> CurrentMode = new();
+
+    /// <summary>Applies <paramref name="mode"/> to rule evaluations until the returned scope is disposed.</summary>
+    public static IDisposable Use(SuppressionMode mode)
+    {
+        var previous = CurrentMode.Value;
+        CurrentMode.Value = mode;
+        return new Scope(() => CurrentMode.Value = previous);
+    }
+
     public static bool IsSuppressed(string ruleCode, MigrationOperation op, MigrationDocument doc)
     {
-        if (doc.FileLevelSuppressedRules.Contains("*") || doc.FileLevelSuppressedRules.Contains(ruleCode))
+        var mode = CurrentMode.Value;
+        if (mode == SuppressionMode.Ignore)
         {
-            return true;
+            return false;
         }
 
-        return op.SuppressedRules is not null
-               && (op.SuppressedRules.Contains("*") || op.SuppressedRules.Contains(ruleCode));
+        var requireReason = mode == SuppressionMode.HonorOnlyWithReason;
+        return Matches(doc.FileLevelSuppressedRules, ruleCode, requireReason)
+               || (op.SuppressedRules is not null && Matches(op.SuppressedRules, ruleCode, requireReason));
+    }
+
+    private static bool Matches(IReadOnlySet<string> set, string ruleCode, bool requireReason)
+    {
+        bool Has(string code) => set.Contains(code)
+                                 && (!requireReason || !set.Contains(MigrationDoctor.Parsers.SuppressionParser.NoReasonPrefix + code));
+        return Has(ruleCode) || Has("*");
+    }
+
+    private sealed class Scope(Action onDispose) : IDisposable
+    {
+        public void Dispose() => onDispose();
     }
 }

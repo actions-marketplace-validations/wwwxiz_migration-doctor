@@ -5,6 +5,17 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-14
+
+### Added
+- **`database` setting** (`.migrationdoctor.json`, `--database`, and the Action's `database` input): `postgresql`, `sqlserver`, `mysql` or `sqlite`. MD009 is skipped on MySQL and SQLite, and its message and fix are specific to PostgreSQL or SQL Server. Reports show the configured database.
+- **`requireSuppressionReason` setting**: inline suppressions must say why (`migration-doctor-ignore: MD001 -- reason`). A finding with a reasonless suppression stays in the report, with a note.
+- Reports show how many findings inline suppressions are hiding (`suppressedCount` in JSON).
+
+### Changed
+- `.migrationdoctor.json` is now validated: unknown settings (with a "did you mean" hint), unknown rule codes, wrong value types and invalid JSON stop the run with exit code 2 and name the file and the problem. Previously they were silently ignored.
+- Inline suppression parsing reads rule codes, then treats the first other word as the start of the reason, so `migration-doctor-ignore: MD001 because ...` no longer reads `because` as a rule code.
+
 ## [2.2.0] - 2026-12-14
 
 ### Added

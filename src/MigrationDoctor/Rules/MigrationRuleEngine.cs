@@ -43,9 +43,34 @@ public sealed class MigrationRuleEngine
             .Where(r => !ignoredRules.Contains(r.Code))
             .ToList();
 
-        var hazards = documents
-            .SelectMany(doc => activeRules.SelectMany(rule => rule.Evaluate(doc)))
-            .Distinct() // records compare by value: an identical finding repeated is pure noise
+        var database = config?.Database ?? DatabaseEngine.Auto;
+        var docs = database == DatabaseEngine.Auto
+            ? documents
+            : documents.Select(d => d with { Database = database }).ToList();
+
+        List<MigrationHazard> Evaluate(SuppressionMode mode)
+        {
+            using var _ = RuleSuppression.Use(mode);
+            return docs
+                .SelectMany(doc => activeRules.SelectMany(rule => rule.Evaluate(doc)))
+                .Distinct() // records compare by value: an identical finding repeated is pure noise
+                .ToList();
+        }
+
+        var unsuppressed = Evaluate(SuppressionMode.Ignore);
+        var found = Evaluate(SuppressionMode.Honor);
+        if (config?.RequireSuppressionReason == true)
+        {
+            // Findings that a reasonless comment would have hidden stay visible, with a note saying why.
+            var honored = found.ToHashSet();
+            found = Evaluate(SuppressionMode.HonorOnlyWithReason)
+                .Select(h => honored.Contains(h)
+                    ? h
+                    : h with { Message = $"{h.Message} An inline suppression for {h.Code} was ignored because it gives no reason: write `migration-doctor-ignore: {h.Code} -- <why>`." })
+                .ToList();
+        }
+
+        var hazards = found
             .OrderByDescending(h => h.Severity)
             .ThenBy(h => h.FilePath, StringComparer.OrdinalIgnoreCase)
             .ThenBy(h => h.LineNumber)
@@ -64,6 +89,10 @@ public sealed class MigrationRuleEngine
             FilesScanned: documents.Count,
             TotalOperations: documents.Sum(d => d.Operations.Count),
             FrameworksDetected: frameworks,
-            Hazards: hazards);
+            Hazards: hazards)
+        {
+            Database = database,
+            SuppressedCount = Math.Max(0, unsuppressed.Count - hazards.Count)
+        };
     }
 }

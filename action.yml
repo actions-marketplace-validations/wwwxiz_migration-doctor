@@ -19,6 +19,10 @@ inputs:
     description: 'Optional language or framework filter (e.g. C#, EF Core, Prisma, Alembic, Goose)'
     required: false
     default: ''
+  database:
+    description: 'Optional target database for engine-specific advice: postgresql, sqlserver, mysql or sqlite (overrides .migrationdoctor.json)'
+    required: false
+    default: ''
   strict:
     description: 'Fail the workflow on warnings as well as errors (true/false)'
     required: false
@@ -155,6 +159,7 @@ runs:
         MD_PATH: ${{ inputs.path }}
         MD_SINCE_REF: ${{ inputs.since-ref }}
         MD_FILTER: ${{ inputs.filter }}
+        MD_DATABASE: ${{ inputs.database }}
         MD_STRICT: ${{ inputs.strict }}
         MD_WRITE_SUMMARY: ${{ inputs.write-summary }}
         MD_COMMENT_PR: ${{ inputs.comment-pr }}
@@ -168,6 +173,9 @@ runs:
         fi
         if [ -n "$MD_FILTER" ]; then
           ARGS+=("--filter" "$MD_FILTER")
+        fi
+        if [ -n "$MD_DATABASE" ]; then
+          ARGS+=("--database" "$MD_DATABASE")
         fi
         if [ "$MD_STRICT" = "true" ]; then
           ARGS+=("--strict")

@@ -127,7 +127,11 @@ public sealed record MigrationDocument(
     bool HasDownOperations,
     bool DownThrowsNotSupported,
     IReadOnlySet<string> FileLevelSuppressedRules,
-    bool SupportsDownRollback = true);
+    bool SupportsDownRollback = true)
+{
+    /// <summary>The database the migration targets, from configuration; <see cref="DatabaseEngine.Auto"/> when unknown.</summary>
+    public DatabaseEngine Database { get; init; } = DatabaseEngine.Auto;
+}
 
 /// <summary>
 /// A single actionable migration safety hazard reported by an <c>IMigrationRule</c>.
@@ -162,6 +166,12 @@ public sealed record MigrationReport(
     /// </summary>
     public string? SinceGitRef { get; init; }
 
+    /// <summary>The database engine the rules were tuned for; <see cref="DatabaseEngine.Auto"/> when not configured.</summary>
+    public DatabaseEngine Database { get; init; } = DatabaseEngine.Auto;
+
+    /// <summary>Findings hidden by inline <c>migration-doctor-ignore</c> comments.</summary>
+    public int SuppressedCount { get; init; }
+
     /// <summary>True when nothing was scanned, so the report cannot claim the migrations are safe.</summary>
     public bool NothingScanned => FilesScanned == 0;
 }
@@ -171,7 +181,50 @@ public sealed record MigrationReport(
 /// </summary>
 public sealed record MigrationDoctorConfig(
     IReadOnlyList<string> IgnoreRules,
-    IReadOnlyList<string> IgnorePaths)
+    IReadOnlyList<string> IgnorePaths,
+    DatabaseEngine Database = DatabaseEngine.Auto,
+    bool RequireSuppressionReason = false)
 {
     public static MigrationDoctorConfig Empty { get; } = new([], []);
+}
+
+/// <summary>
+/// The database a project's migrations run against. Lock behaviour differs by engine, so rules can tune
+/// their severity and fix text to it. <see cref="Auto"/> means unknown: rules give engine-neutral advice.
+/// </summary>
+public enum DatabaseEngine
+{
+    Auto,
+    PostgreSql,
+    SqlServer,
+    MySql,
+    Sqlite
+}
+
+public static class DatabaseEngineNames
+{
+    public const string Expected = "postgresql, sqlserver, mysql, sqlite";
+
+    public static bool TryParse(string? value, out DatabaseEngine engine)
+    {
+        engine = (value ?? "").Trim().ToLowerInvariant() switch
+        {
+            "postgresql" or "postgres" or "pg" => DatabaseEngine.PostgreSql,
+            "sqlserver" or "mssql" or "azuresql" => DatabaseEngine.SqlServer,
+            "mysql" or "mariadb" => DatabaseEngine.MySql,
+            "sqlite" => DatabaseEngine.Sqlite,
+            "auto" => DatabaseEngine.Auto,
+            _ => (DatabaseEngine)(-1)
+        };
+        return Enum.IsDefined(engine);
+    }
+
+    public static string Display(DatabaseEngine engine) => engine switch
+    {
+        DatabaseEngine.PostgreSql => "PostgreSQL",
+        DatabaseEngine.SqlServer => "SQL Server",
+        DatabaseEngine.MySql => "MySQL / MariaDB",
+        DatabaseEngine.Sqlite => "SQLite",
+        _ => "Not set (engine-neutral advice)"
+    };
 }

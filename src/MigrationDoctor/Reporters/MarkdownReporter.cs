@@ -36,6 +36,16 @@ public static class MarkdownReporter
         sb.AppendLine("| --- | --- |");
         sb.AppendLine($"| Migrations Scanned | `{report.FilesScanned}` (`{report.TotalOperations}` operations) |");
         sb.AppendLine($"| Frameworks | `{frameworks}` |");
+        if (report.Database != DatabaseEngine.Auto)
+        {
+            sb.AppendLine($"| Database | {DatabaseEngineNames.Display(report.Database)} |");
+        }
+
+        if (report.SuppressedCount > 0)
+        {
+            sb.AppendLine($"| Suppressed | {report.SuppressedCount} finding(s) hidden by `migration-doctor-ignore` comments |");
+        }
+
         sb.AppendLine($"| Hazards | ❌ {report.ErrorCount} error(s) · ⚠️ {report.WarningCount} warning(s) · ℹ️ {report.InfoCount} info |");
         sb.AppendLine();
 

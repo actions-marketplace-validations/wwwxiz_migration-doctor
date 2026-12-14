@@ -34,6 +34,16 @@ public static class TerminalReporter
         grid.AddRow("[bold]Status:[/]", statusBadge);
         grid.AddRow("[bold]Migrations Scanned:[/]", $"{report.FilesScanned} file(s) ({report.TotalOperations} DDL/DML operations)");
         grid.AddRow("[bold]Frameworks:[/]", Markup.Escape(frameworks));
+        if (report.Database != DatabaseEngine.Auto)
+        {
+            grid.AddRow("[bold]Database:[/]", Markup.Escape(DatabaseEngineNames.Display(report.Database)));
+        }
+
+        if (report.SuppressedCount > 0)
+        {
+            grid.AddRow("[bold]Suppressed:[/]", $"{report.SuppressedCount} finding(s) hidden by migration-doctor-ignore comments");
+        }
+
         grid.AddRow(
             "[bold]Hazards:[/]",
             $"[red]{report.ErrorCount} error(s)[/], [yellow]{report.WarningCount} warning(s)[/], [blue]{report.InfoCount} info[/]");

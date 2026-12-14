@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using MigrationDoctor.Models;
+using MigrationDoctor.Rules;
 
 namespace MigrationDoctor.Services;
 
@@ -10,13 +11,6 @@ namespace MigrationDoctor.Services;
 public static class ConfigLoader
 {
     public const string DefaultFileName = ".migrationdoctor.json";
-
-    private static readonly JsonSerializerOptions ReadOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true
-    };
 
     public static MigrationDoctorConfig Load(string targetPath, string? explicitConfigPath = null)
     {
@@ -45,16 +39,110 @@ public static class ConfigLoader
             return MigrationDoctorConfig.Empty;
         }
 
-        var json = File.ReadAllText(configPath);
-        var dto = JsonSerializer.Deserialize<ConfigDto>(json, ReadOptions);
-        if (dto is null)
+        return Parse(File.ReadAllText(configPath), configPath);
+    }
+
+    private static readonly string[] KnownKeys = ["ignoreRules", "ignorePaths", "database", "requireSuppressionReason", "$schema"];
+
+    /// <summary>
+    /// Parses and validates config JSON. Unknown keys, unknown rule codes and wrong value types are errors,
+    /// so a typo can't silently switch a setting off.
+    /// </summary>
+    public static MigrationDoctorConfig Parse(string json, string configPath)
+    {
+        JsonDocument doc;
+        try
         {
-            return MigrationDoctorConfig.Empty;
+            doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        }
+        catch (JsonException ex)
+        {
+            var where = ex.LineNumber is { } l ? $" at line {l + 1}" : "";
+            throw new ConfigException(configPath, $"invalid JSON{where}: {ex.Message.Split(" Path:")[0]}");
         }
 
-        return new MigrationDoctorConfig(
-            IgnoreRules: dto.IgnoreRules ?? [],
-            IgnorePaths: dto.IgnorePaths ?? []);
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new ConfigException(configPath, "the file must contain a JSON object, e.g. { \"ignoreRules\": [] }.");
+            }
+
+            List<string> ignoreRules = [], ignorePaths = [];
+            var database = DatabaseEngine.Auto;
+            var requireReason = false;
+            var knownCodes = MigrationRuleEngine.CreateDefaultRules().Select(r => r.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                var key = KnownKeys.FirstOrDefault(k => k.Equals(prop.Name, StringComparison.OrdinalIgnoreCase));
+                switch (key)
+                {
+                    case "ignoreRules":
+                        ignoreRules = ReadStrings(prop, configPath);
+                        foreach (var code in ignoreRules.Where(c => !knownCodes.Contains(c)))
+                        {
+                            throw new ConfigException(configPath,
+                                $"unknown rule '{code}' in \"ignoreRules\". Known rules: {string.Join(", ", knownCodes.Order())}.");
+                        }
+
+                        break;
+                    case "ignorePaths":
+                        ignorePaths = ReadStrings(prop, configPath);
+                        break;
+                    case "database":
+                        if (prop.Value.ValueKind != JsonValueKind.String || !DatabaseEngineNames.TryParse(prop.Value.GetString(), out database))
+                        {
+                            throw new ConfigException(configPath,
+                                $"\"database\" must be one of: {DatabaseEngineNames.Expected} (got {prop.Value.GetRawText()}).");
+                        }
+
+                        break;
+                    case "requireSuppressionReason":
+                        if (prop.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        {
+                            throw new ConfigException(configPath, $"\"requireSuppressionReason\" must be true or false (got {prop.Value.GetRawText()}).");
+                        }
+
+                        requireReason = prop.Value.GetBoolean();
+                        break;
+                    case "$schema":
+                        break;
+                    default:
+                        var suggestion = KnownKeys.Where(k => k != "$schema")
+                            .OrderBy(k => EditDistance(k.ToLowerInvariant(), prop.Name.ToLowerInvariant()))
+                            .First();
+                        var hint = EditDistance(suggestion.ToLowerInvariant(), prop.Name.ToLowerInvariant()) <= 3
+                            ? $" Did you mean \"{suggestion}\"?"
+                            : "";
+                        throw new ConfigException(configPath,
+                            $"unknown setting \"{prop.Name}\".{hint} Known settings: {string.Join(", ", KnownKeys.Where(k => k != "$schema"))}.");
+                }
+            }
+
+            return new MigrationDoctorConfig(ignoreRules, ignorePaths, database, requireReason);
+        }
+    }
+
+    private static List<string> ReadStrings(JsonProperty prop, string configPath)
+    {
+        if (prop.Value.ValueKind != JsonValueKind.Array || prop.Value.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.String))
+        {
+            throw new ConfigException(configPath, $"\"{prop.Name}\" must be a list of strings, e.g. [\"MD009\"].");
+        }
+
+        return prop.Value.EnumerateArray().Select(e => e.GetString()!).ToList();
+    }
+
+    private static int EditDistance(string a, string b)
+    {
+        var d = new int[a.Length + 1, b.Length + 1];
+        for (var i = 0; i <= a.Length; i++) d[i, 0] = i;
+        for (var j = 0; j <= b.Length; j++) d[0, j] = j;
+        for (var i = 1; i <= a.Length; i++)
+        for (var j = 1; j <= b.Length; j++)
+            d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+        return d[a.Length, b.Length];
     }
 
     public static bool WriteStarterConfig(string directory, out string filePath)
@@ -84,9 +172,11 @@ public static class ConfigLoader
         return true;
     }
 
-    private sealed class ConfigDto
-    {
-        public List<string>? IgnoreRules { get; set; }
-        public List<string>? IgnorePaths { get; set; }
-    }
+}
+
+/// <summary>A <c>.migrationdoctor.json</c> problem, reported with the file's path.</summary>
+public sealed class ConfigException(string configPath, string problem)
+    : Exception($"{configPath}: {problem}")
+{
+    public string ConfigPath { get; } = configPath;
 }
