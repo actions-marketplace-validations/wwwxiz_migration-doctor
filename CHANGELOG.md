@@ -5,6 +5,12 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- SARIF output is now tested against the official OASIS SARIF 2.1.0 JSON schema, for an empty report and for real findings of every severity.
+- README capability matrix: which rules each framework's parser detects, checked with a probe migration per rule and framework, with the known gaps listed.
+
 ## [2.3.0] - 2026-12-14
 
 ### Added
