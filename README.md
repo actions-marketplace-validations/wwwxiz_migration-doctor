@@ -42,6 +42,33 @@ Database migrations compile cleanly and pass unit tests—then take down product
 
 MigrationDoctor parses your migration code statically in ~50ms, pinpoints the **exact `File:Line`**, and gives your team the exact **Expand-Contract** zero-downtime fix.
 
+These failures cause real outages. Public write-ups from [GitLab](https://gitlab.com/gitlab-com/gl-infra/production/-/work_items/300) and [FireHydrant](https://firehydrant.com/blog/20210204-incident-retrospective/) describe about 90 minutes of degraded service each from index migrations. [Another postmortem](https://gist.github.com/dwbutler/1034446c1aba231ca8d8639d3be78c6b) records 25 minutes of downtime from one `ALTER TABLE` waiting for its lock.
+
+---
+
+## Proof: Tested on Real Projects
+
+MigrationDoctor v2.2.0 was run over the full public migration histories of six open-source projects: **2,777 migration files** across Django, Alembic, Prisma, EF Core, SQL and golang-migrate. It needed no database, and each project took under 1.5 seconds on a laptop.
+
+![Findings per project on six open-source migration histories](docs/proof-benchmark.svg)
+
+| Project | Framework | Migration files | Errors | Warnings |
+| --- | --- | ---: | ---: | ---: |
+| [Saleor](https://github.com/saleor/saleor) | Django | 1,445 | 426 | 238 |
+| [Bitwarden server](https://github.com/bitwarden/server) | EF Core + SQL | 576 | 79 | 368 |
+| [Apache Superset](https://github.com/apache/superset) | Alembic | 328 | 66 | 189 |
+| [Mattermost](https://github.com/mattermost/mattermost) | golang-migrate | 244 | 24 | 55 |
+| [Documenso](https://github.com/documenso/documenso) | Prisma | 173 | 65 | 277 |
+| [eShop](https://github.com/dotnet/eShop) | EF Core | 11 | 12 | 12 |
+
+Here are four of those findings, with the real source line from each project:
+
+![Real findings from Documenso, Bitwarden and Mattermost migration histories](docs/proof-real-findings.svg)
+
+These totals cover years of history, and most findings were safe when they shipped, because the table was new or small or the team handled the rollout by hand. A finding means the pattern needs a deliberate plan, not that a project shipped a bug. With `since-ref`, your team sees only the findings in its next pull request. Where a finding is intentional, as the Mattermost comment above shows, approve it inline with `migration-doctor-ignore: MD003`.
+
+Running the tool on these histories also exposed its own false positives, which were then fixed. From v2.0.2 to v2.2.0, errors fell from 806 to 672 and warnings from 2,074 to 1,139.
+
 ---
 
 ## Quick Start
