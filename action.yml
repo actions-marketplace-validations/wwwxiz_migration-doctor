@@ -31,54 +31,165 @@ inputs:
     description: 'Post or update a Markdown report comment on Pull Requests (requires pull-requests: write permission)'
     required: false
     default: 'false'
+  prebuilt:
+    description: "Use the release's prebuilt binary: 'auto' (default; falls back to building from source), 'true' (require it), 'false' (always build from source)"
+    required: false
+    default: 'auto'
 
 runs:
   using: 'composite'
   steps:
-    - name: Setup .NET 10
+    # Download the self-contained binary attached to this Action version's GitHub Release, so no
+    # .NET SDK install or compile is needed. The version is read from the Action's own project file,
+    # which works whether the Action is referenced by tag (v2, v2.0.4), branch or commit SHA.
+    - name: Resolve MigrationDoctor binary
+      id: bin
+      shell: bash
+      env:
+        PREBUILT: ${{ inputs.prebuilt }}
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+      run: |
+        set -euo pipefail
+        echo "path=" >> "$GITHUB_OUTPUT"
+
+        if [ "$PREBUILT" = "false" ]; then
+          echo "prebuilt: 'false' set; building from source."
+          exit 0
+        fi
+
+        # `uses: ./` (a local checkout) has no action repository; only require/try a download then.
+        REPO="${ACTION_REPOSITORY:-}"
+        if [ -z "$REPO" ]; then
+          if [ "$PREBUILT" = "true" ]; then
+            REPO="$GITHUB_REPOSITORY"
+          else
+            echo "Action used from a local path; building from source."
+            exit 0
+          fi
+        fi
+
+        VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$GITHUB_ACTION_PATH/src/MigrationDoctor/MigrationDoctor.csproj" | head -n 1 | tr -d '[:space:]')
+
+        case "$RUNNER_OS/$RUNNER_ARCH" in
+          Linux/X64)
+            if [ -f /etc/alpine-release ] || (ldd --version 2>&1 | grep -qi musl); then RID=linux-musl-x64; else RID=linux-x64; fi ;;
+          Linux/ARM64) RID=linux-arm64 ;;
+          macOS/X64)   RID=osx-x64 ;;
+          macOS/ARM64) RID=osx-arm64 ;;
+          Windows/X64) RID=win-x64 ;;
+          *) RID="" ;;
+        esac
+
+        fail_or_fallback() {
+          if [ "$PREBUILT" = "true" ]; then
+            echo "::error::$1"
+            exit 1
+          fi
+          echo "$1 Falling back to building from source."
+          exit 0
+        }
+
+        [ -n "$VERSION" ] || fail_or_fallback "Could not read the MigrationDoctor version."
+        [ -n "$RID" ] || fail_or_fallback "No prebuilt binary for $RUNNER_OS/$RUNNER_ARCH."
+
+        if [ "$RUNNER_OS" = "Windows" ]; then ARCHIVE="migration-doctor-$RID.zip"; else ARCHIVE="migration-doctor-$RID.tar.gz"; fi
+        BASE_URL="https://github.com/$REPO/releases/download/v$VERSION"
+        TEMP_DIR="$RUNNER_TEMP"
+        if command -v cygpath > /dev/null; then TEMP_DIR=$(cygpath -u "$RUNNER_TEMP"); fi
+        DEST="$TEMP_DIR/migration-doctor-$VERSION-$RID"
+        mkdir -p "$DEST"
+
+        curl -fsSL --retry 3 -o "$DEST/$ARCHIVE" "$BASE_URL/$ARCHIVE" \
+          || fail_or_fallback "No prebuilt binary found at $BASE_URL/$ARCHIVE."
+        curl -fsSL --retry 3 -o "$DEST/SHA256SUMS" "$BASE_URL/SHA256SUMS" \
+          || fail_or_fallback "No SHA256SUMS found at $BASE_URL."
+
+        # Lines are "<hash>  <file>" or "<hash> *<file>"; match the file name exactly (portable across GNU/BSD).
+        EXPECTED=$(awk -v f="$ARCHIVE" '{ n = $2; sub(/^\*/, "", n); if (n == f) print $1 }' "$DEST/SHA256SUMS")
+        if command -v sha256sum > /dev/null; then ACTUAL=$(sha256sum "$DEST/$ARCHIVE" | awk '{print $1}'); else ACTUAL=$(shasum -a 256 "$DEST/$ARCHIVE" | awk '{print $1}'); fi
+        if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+          echo "::error::Checksum mismatch for $ARCHIVE (expected '$EXPECTED', got '$ACTUAL')."
+          exit 1
+        fi
+
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          unzip -q -o "$DEST/$ARCHIVE" -d "$DEST"
+          BIN="$DEST/migration-doctor.exe"
+        else
+          tar -xzf "$DEST/$ARCHIVE" -C "$DEST"
+          BIN="$DEST/migration-doctor"
+          chmod +x "$BIN"
+        fi
+
+        "$BIN" --version
+        echo "path=$BIN" >> "$GITHUB_OUTPUT"
+
+    - name: Setup .NET 10 (source build fallback)
+      if: steps.bin.outputs.path == ''
       uses: actions/setup-dotnet@v6
       with:
         dotnet-version: '10.0.x'
+
+    - name: Build MigrationDoctor from source (fallback)
+      id: source
+      if: steps.bin.outputs.path == ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        OUT="$RUNNER_TEMP/migration-doctor-source"
+        dotnet publish "$GITHUB_ACTION_PATH/src/MigrationDoctor/MigrationDoctor.csproj" -c Release -o "$OUT" --nologo -v quiet
+        BIN="$OUT/MigrationDoctor"
+        [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+        echo "path=$BIN" >> "$GITHUB_OUTPUT"
 
     - name: Run MigrationDoctor
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        MD_BIN: ${{ steps.bin.outputs.path || steps.source.outputs.path }}
+        MD_PATH: ${{ inputs.path }}
+        MD_SINCE_REF: ${{ inputs.since-ref }}
+        MD_FILTER: ${{ inputs.filter }}
+        MD_STRICT: ${{ inputs.strict }}
+        MD_WRITE_SUMMARY: ${{ inputs.write-summary }}
+        MD_COMMENT_PR: ${{ inputs.comment-pr }}
+        EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPOSITORY: ${{ github.repository }}
       run: |
-        ARGS=("check" "${{ inputs.path }}" "--format" "markdown")
-        if [ -n "${{ inputs.since-ref }}" ]; then
-          ARGS+=("--since-ref" "${{ inputs.since-ref }}")
+        ARGS=("check" "$MD_PATH" "--format" "markdown")
+        if [ -n "$MD_SINCE_REF" ]; then
+          ARGS+=("--since-ref" "$MD_SINCE_REF")
         fi
-        if [ -n "${{ inputs.filter }}" ]; then
-          ARGS+=("--filter" "${{ inputs.filter }}")
+        if [ -n "$MD_FILTER" ]; then
+          ARGS+=("--filter" "$MD_FILTER")
         fi
-        if [ "${{ inputs.strict }}" = "true" ]; then
+        if [ "$MD_STRICT" = "true" ]; then
           ARGS+=("--strict")
         fi
 
         set +e
-        OUTPUT=$(dotnet run --project "${{ github.action_path }}/src/MigrationDoctor/MigrationDoctor.csproj" -c Release -- "${ARGS[@]}")
+        OUTPUT=$("$MD_BIN" "${ARGS[@]}")
         EXIT_CODE=$?
         set -e
 
         echo "$OUTPUT"
-        if [ "${{ inputs.write-summary }}" = "true" ] && [ -n "$GITHUB_STEP_SUMMARY" ]; then
+        if [ "$MD_WRITE_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
           echo "$OUTPUT" >> "$GITHUB_STEP_SUMMARY"
         fi
 
-        if [ "${{ inputs.comment-pr }}" = "true" ] && [ "${{ github.event_name }}" = "pull_request" ]; then
-          PR_NUMBER="${{ github.event.pull_request.number }}"
+        if [ "$MD_COMMENT_PR" = "true" ] && [ "$EVENT_NAME" = "pull_request" ]; then
           MARKER="<!-- migration-doctor-report -->"
           BODY="${MARKER}"$'\n'"${OUTPUT}"
 
-          EXISTING_ID=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+          EXISTING_ID=$(gh api "repos/${REPOSITORY}/issues/${PR_NUMBER}/comments" \
             --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1)
 
           if [ -n "$EXISTING_ID" ]; then
-            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/${EXISTING_ID}" \
+            gh api -X PATCH "repos/${REPOSITORY}/issues/comments/${EXISTING_ID}" \
               -f body="$BODY" >/dev/null
           else
-            gh api -X POST "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            gh api -X POST "repos/${REPOSITORY}/issues/${PR_NUMBER}/comments" \
               -f body="$BODY" >/dev/null
           fi
         fi

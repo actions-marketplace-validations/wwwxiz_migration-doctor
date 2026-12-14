@@ -5,6 +5,16 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-14
+
+### Added
+- **Prebuilt standalone binaries** (self-contained, no .NET required) attached to every GitHub Release for `linux-x64`, `linux-arm64`, `linux-musl-x64` (Alpine), `osx-x64`, `osx-arm64` and `win-x64`, with a `SHA256SUMS` file.
+- **The GitHub Action now downloads the prebuilt binary** for its version and the runner, verifies its checksum, and runs it. It no longer installs the .NET SDK and compiles on every run, and falls back to building from source when no binary is available. New `prebuilt` input: `auto` (default), `true` (require the binary), `false` (always build from source).
+- CI runs the Action end to end on Linux, macOS and Windows; the release workflow smoke-tests the binaries and verifies the published Action on all three operating systems.
+
+### Changed
+- Action inputs are passed to the shell through environment variables instead of being interpolated into the script.
+
 ## [2.0.3] - 2026-12-14
 
 False-positive fixes found by running MigrationDoctor against the migration histories of Saleor (Django), Apache Superset (Alembic), Documenso (Prisma), Bitwarden (EF Core + DbUp SQL), Mattermost (golang-migrate) and dotnet/eShop (EF Core). Across those repos, errors dropped from 806 to 672 and warnings from 2,074 to 1,044.

@@ -11,7 +11,86 @@ permissions:
   id-token: write
 
 jobs:
+  # Self-contained single-file binaries, so the GitHub Action (and anyone without the .NET SDK)
+  # can run MigrationDoctor without installing .NET. macOS binaries are built on macOS so the
+  # SDK signs them (unsigned arm64 binaries are killed by macOS).
+  binaries:
+    name: Binary (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { rid: linux-x64,      os: ubuntu-latest,  smoke: true }
+          - { rid: linux-arm64,    os: ubuntu-latest,  smoke: false }
+          - { rid: linux-musl-x64, os: ubuntu-latest,  smoke: false }
+          - { rid: osx-x64,        os: macos-latest,   smoke: false }
+          - { rid: osx-arm64,      os: macos-latest,   smoke: true }
+          - { rid: win-x64,        os: windows-latest, smoke: true }
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish self-contained binary
+        shell: bash
+        run: |
+          dotnet publish src/MigrationDoctor/MigrationDoctor.csproj -c Release -r "${{ matrix.rid }}" \
+            --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:EnableCompressionInSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:DebugType=none \
+            -o publish
+
+      - name: Smoke test binary
+        if: matrix.smoke
+        shell: bash
+        run: |
+          BIN=./publish/MigrationDoctor
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          "$BIN" --version
+          "$BIN" check ./samples/safe-migrations --strict
+          set +e
+          "$BIN" check ./samples/unsafe-migrations > /dev/null
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then
+            echo "Expected exit code 1 on unsafe samples, got $code"
+            exit 1
+          fi
+
+      - name: Package archive and checksum
+        shell: bash
+        run: |
+          mkdir -p dist stage
+          if [ -f publish/MigrationDoctor.exe ]; then
+            cp publish/MigrationDoctor.exe stage/migration-doctor.exe
+            ARCHIVE="migration-doctor-${{ matrix.rid }}.zip"
+            (cd stage && 7z a -tzip "../dist/$ARCHIVE" migration-doctor.exe > /dev/null)
+          else
+            cp publish/MigrationDoctor stage/migration-doctor
+            chmod +x stage/migration-doctor
+            ARCHIVE="migration-doctor-${{ matrix.rid }}.tar.gz"
+            tar -C stage -czf "dist/$ARCHIVE" migration-doctor
+          fi
+          cd dist
+          if command -v sha256sum > /dev/null; then sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"; else shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"; fi
+          cat "$ARCHIVE.sha256"
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+
   release:
+    needs: binaries
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -34,15 +113,31 @@ jobs:
       - name: Pack .NET Global Tool
         run: dotnet pack src/MigrationDoctor/MigrationDoctor.csproj --no-build -c Release -o ./artifacts
 
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          path: ./binaries
+          merge-multiple: true
+
+      - name: Combine checksums
+        run: |
+          cd binaries
+          cat *.sha256 | sort -k2 > SHA256SUMS
+          rm *.sha256
+          cat SHA256SUMS
+
+      # Binaries are attached before the floating major tag moves, so `uses: ...@v2` never
+      # points at a release without them.
       - name: Create or update GitHub Release & floating major tag (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release upload "${{ github.ref_name }}" ./artifacts/*.nupkg --clobber
+            gh release upload "${{ github.ref_name }}" ./artifacts/*.nupkg ./binaries/* --clobber
           else
-            gh release create "${{ github.ref_name }}" ./artifacts/*.nupkg \
+            gh release create "${{ github.ref_name }}" ./artifacts/*.nupkg ./binaries/* \
               --title "${{ github.ref_name }}" \
               --generate-notes
           fi
@@ -64,3 +159,26 @@ jobs:
             --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" \
             --source https://api.nuget.org/v3/index.json \
             --skip-duplicate
+
+  # Runs the Action itself on each OS with `prebuilt: 'true'`, which fails unless it downloads
+  # and verifies the binary just published, so a broken release is caught immediately.
+  verify-action:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    name: Verify Action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run MigrationDoctor Action from prebuilt binary
+        uses: ./
+        with:
+          path: ./samples/safe-migrations
+          strict: 'true'
+          prebuilt: 'true'
+          write-summary: 'false'

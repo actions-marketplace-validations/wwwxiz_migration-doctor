@@ -46,7 +46,18 @@ MigrationDoctor parses your migration code statically in ~50ms, pinpoints the **
 
 ## Quick Start
 
-### Install as a .NET Global Tool
+### In CI: GitHub Action (no .NET needed)
+The Action downloads a prebuilt, checksum-verified binary for the runner (Linux x64/arm64, Alpine, macOS, Windows), so Python, Node and Go projects don't need the .NET SDK. See [GitHub Action Usage](#github-action-usage).
+
+### Locally: standalone binary (no .NET needed)
+Download `migration-doctor-<os>-<arch>` from the [latest release](https://github.com/wwwxiz/migration-doctor/releases/latest) and put it on your `PATH`:
+```bash
+# Linux x64 (also: linux-arm64, linux-musl-x64, osx-arm64, osx-x64; Windows: migration-doctor-win-x64.zip)
+curl -fsSL https://github.com/wwwxiz/migration-doctor/releases/latest/download/migration-doctor-linux-x64.tar.gz | tar -xz
+./migration-doctor check .
+```
+
+### Or as a .NET Global Tool
 ```bash
 dotnet tool install -g Wwwxiz.MigrationDoctor
 ```
@@ -124,6 +135,8 @@ jobs:
           write-summary: 'true'
           comment-pr: 'true'
 ```
+
+The Action runs the prebuilt binary from the matching release (`v2` → the latest `v2.x.y`), verifying it against the release's `SHA256SUMS`. If no binary exists for the runner, it falls back to building from source. Set `prebuilt: 'false'` to always build from source, or `prebuilt: 'true'` to fail instead of falling back.
 
 ### GitHub Code Scanning (Line-Accurate SARIF 2.1.0)
 Annotate exact migration lines directly on Pull Request diffs:
