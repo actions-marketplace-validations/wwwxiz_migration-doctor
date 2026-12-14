@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MD005 on SQL Server:** `ALTER COLUMN ... WITH (ONLINE = ON)` lowers it to info.
 - **MD005 on PostgreSQL:** widening `varchar(n)` to a longer `varchar` or `text` is not flagged when the old type is known (EF Core `oldType`, Alembic `existing_type`) and the collation and nullability don't tighten.
 
+### Fixed
+- MD013's duplicate-version check parsed every sibling's version for every migration (O(n²)), adding about 0.4 s to a 576-file scan; versions are now parsed once per set.
+
 ### Changed
 - MD003's display name is now "Non-Nullable or Table-Rewriting Column Addition" (was "Non-Nullable Column Without Default"), and its SARIF short description changed to match. The rule code `MD003` is unchanged, so suppressions, `rules` settings and SARIF `ruleId` matching keep working; only tools that match on the rule's name or description text are affected.
 - With `database: auto` and no detected engine, findings are identical to 2.5.0. On the six-project benchmark the only changes are 4 Bitwarden PostgreSQL findings (1 added, 3 removed), listed in `docs/benchmark-diff-v2.6.0.md`.

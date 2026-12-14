@@ -1,54 +1,54 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" role="img" aria-label="Benchmark on six open-source projects">
 <style>text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}</style>
 <rect x="0.5" y="0.5" width="959" height="419" rx="10" fill="#ffffff" stroke="#d0d7de"/>
-<text x="28" y="38" font-size="18" font-weight="700" fill="#1f2328">2,777 real migration files from six projects, each scanned in under 1.5 seconds</text>
-<text x="28" y="60" font-size="13" fill="#59636e">Full public migration histories, no database connection. Errors and warnings per project, v2.2.0.</text>
+<text x="28" y="38" font-size="18" font-weight="700" fill="#1f2328">2,873 real migration files from six projects, each scanned in under 2.5 seconds</text>
+<text x="28" y="60" font-size="13" fill="#59636e">Full public migration histories, no database connection. Errors and warnings per project, v2.6.0.</text>
 <text x="28" y="104" font-size="13.5" font-weight="600" fill="#1f2328">Saleor</text>
 <text x="28" y="121" font-size="12" fill="#59636e">Django &#183; 1,445 files</text>
-<rect x="230" y="96" width="121.9" height="18" fill="#0969da"/>
-<rect x="351.9" y="96" width="68.1" height="18" fill="#8c959f" fill-opacity="0.55"/>
-<text x="428.0" y="110" font-size="12.5" fill="#1f2328">426 errors &#183; 238 warnings</text>
+<rect x="230" y="96" width="120.1" height="18" fill="#0969da"/>
+<rect x="350.1" y="96" width="69.9" height="18" fill="#8c959f" fill-opacity="0.55"/>
+<text x="428.0" y="110" font-size="12.5" fill="#1f2328">426 errors &#183; 248 warnings</text>
 <text x="28" y="148" font-size="13.5" font-weight="600" fill="#1f2328">Apache Superset</text>
-<text x="28" y="165" font-size="12" fill="#59636e">Alembic &#183; 328 files</text>
-<rect x="230" y="140" width="18.9" height="18" fill="#0969da"/>
-<rect x="248.9" y="140" width="54.1" height="18" fill="#8c959f" fill-opacity="0.55"/>
-<text x="311.0" y="154" font-size="12.5" fill="#1f2328">66 errors &#183; 189 warnings</text>
+<text x="28" y="165" font-size="12" fill="#59636e">Alembic &#183; 424 files</text>
+<rect x="230" y="140" width="19.5" height="18" fill="#0969da"/>
+<rect x="249.5" y="140" width="52.4" height="18" fill="#8c959f" fill-opacity="0.55"/>
+<text x="309.9" y="154" font-size="12.5" fill="#1f2328">69 errors &#183; 186 warnings</text>
 <text x="28" y="192" font-size="13.5" font-weight="600" fill="#1f2328">Documenso</text>
 <text x="28" y="209" font-size="12" fill="#59636e">Prisma &#183; 173 files</text>
-<rect x="230" y="184" width="18.6" height="18" fill="#0969da"/>
-<rect x="248.6" y="184" width="79.3" height="18" fill="#8c959f" fill-opacity="0.55"/>
-<text x="335.9" y="198" font-size="12.5" fill="#1f2328">65 errors &#183; 277 warnings</text>
+<rect x="230" y="184" width="18.3" height="18" fill="#0969da"/>
+<rect x="248.3" y="184" width="78.1" height="18" fill="#8c959f" fill-opacity="0.55"/>
+<text x="334.4" y="198" font-size="12.5" fill="#1f2328">65 errors &#183; 277 warnings</text>
 <text x="28" y="236" font-size="13.5" font-weight="600" fill="#1f2328">Bitwarden</text>
 <text x="28" y="253" font-size="12" fill="#59636e">EF Core + SQL &#183; 576 files</text>
-<rect x="230" y="228" width="22.6" height="18" fill="#0969da"/>
-<rect x="252.6" y="228" width="105.3" height="18" fill="#8c959f" fill-opacity="0.55"/>
-<text x="365.9" y="242" font-size="12.5" fill="#1f2328">79 errors &#183; 368 warnings</text>
+<rect x="230" y="228" width="22.3" height="18" fill="#0969da"/>
+<rect x="252.3" y="228" width="103.2" height="18" fill="#8c959f" fill-opacity="0.55"/>
+<text x="363.4" y="242" font-size="12.5" fill="#1f2328">79 errors &#183; 366 warnings</text>
 <text x="28" y="280" font-size="13.5" font-weight="600" fill="#1f2328">Mattermost</text>
 <text x="28" y="297" font-size="12" fill="#59636e">golang-migrate &#183; 244 files</text>
-<rect x="230" y="272" width="6.9" height="18" fill="#0969da"/>
-<rect x="236.9" y="272" width="15.7" height="18" fill="#8c959f" fill-opacity="0.55"/>
-<text x="260.6" y="286" font-size="12.5" fill="#1f2328">24 errors &#183; 55 warnings</text>
+<rect x="230" y="272" width="6.8" height="18" fill="#0969da"/>
+<rect x="236.8" y="272" width="15.5" height="18" fill="#8c959f" fill-opacity="0.55"/>
+<text x="260.3" y="286" font-size="12.5" fill="#1f2328">24 errors &#183; 55 warnings</text>
 <text x="28" y="324" font-size="13.5" font-weight="600" fill="#1f2328">eShop</text>
 <text x="28" y="341" font-size="12" fill="#59636e">EF Core &#183; 11 files</text>
 <rect x="230" y="316" width="3.4" height="18" fill="#0969da"/>
 <rect x="233.4" y="316" width="3.4" height="18" fill="#8c959f" fill-opacity="0.55"/>
-<text x="244.9" y="330" font-size="12.5" fill="#1f2328">12 errors &#183; 12 warnings</text>
+<text x="244.8" y="330" font-size="12.5" fill="#1f2328">12 errors &#183; 12 warnings</text>
 <rect x="230" y="360" width="12" height="12" fill="#0969da"/><text x="248" y="371" font-size="12" fill="#59636e">errors (fail the build)</text>
 <rect x="400" y="360" width="12" height="12" fill="#8c959f" fill-opacity="0.55"/><text x="418" y="371" font-size="12" fill="#59636e">warnings</text>
 <line x1="666" y1="84" x2="666" y2="380" stroke="#d0d7de"/>
 <text x="690" y="96" font-size="14" font-weight="700" fill="#1f2328">Tuned on the same repos</text>
 <text x="690" y="115" font-size="12" fill="#59636e">False positives found in v2.0.2 were fixed;</text>
 <text x="690" y="131" font-size="12" fill="#59636e">uncertain checks moved to info.</text>
-<text x="690" y="162" font-size="13" font-weight="600" fill="#1f2328">Errors: 806 &#8594; 672 (-17%)</text>
+<text x="690" y="162" font-size="13" font-weight="600" fill="#1f2328">Errors: 806 &#8594; 675 (-16%)</text>
 <rect x="690" y="174" width="77.7" height="20" fill="#8c959f" fill-opacity="0.45"/>
 <text x="773.7" y="189" font-size="12" fill="#59636e">v2.0.2</text>
-<rect x="690" y="202" width="64.8" height="20" fill="#0969da"/>
-<text x="760.8" y="217" font-size="12" fill="#59636e">v2.2.0</text>
-<text x="690" y="258" font-size="13" font-weight="600" fill="#1f2328">Warnings: 2,074 &#8594; 1,139 (-45%)</text>
+<rect x="690" y="202" width="65.1" height="20" fill="#0969da"/>
+<text x="761.1" y="217" font-size="12" fill="#59636e">v2.6.0</text>
+<text x="690" y="258" font-size="13" font-weight="600" fill="#1f2328">Warnings: 2,074 &#8594; 1,144 (-45%)</text>
 <rect x="690" y="270" width="200.0" height="20" fill="#8c959f" fill-opacity="0.45"/>
 <text x="896.0" y="285" font-size="12" fill="#59636e">v2.0.2</text>
-<rect x="690" y="298" width="109.8" height="20" fill="#0969da"/>
-<text x="805.8" y="313" font-size="12" fill="#59636e">v2.2.0</text>
-<text x="690" y="362" font-size="12" fill="#59636e">v2.2.0 also added two checks</text>
-<text x="690" y="378" font-size="12" fill="#59636e">(EF Core indexes, Django RunPython).</text>
+<rect x="690" y="298" width="110.3" height="20" fill="#0969da"/>
+<text x="806.3" y="313" font-size="12" fill="#59636e">v2.6.0</text>
+<text x="690" y="362" font-size="12" fill="#59636e">Since v2.2.0: engine detection, MD013,</text>
+<text x="690" y="378" font-size="12" fill="#59636e">engine-aware MD003/MD005.</text>
 <text x="28" y="404" font-size="11.5" fill="#59636e">Source: migration-doctor check --format json on sparse clones of each repository's migration folders, December 2026.</text></svg>

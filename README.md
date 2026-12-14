@@ -48,15 +48,15 @@ These failures cause real outages. Public write-ups from [GitLab](https://gitlab
 
 ## Proof: Tested on Real Projects
 
-MigrationDoctor v2.2.0 was run over the full public migration histories of six open-source projects: **2,777 migration files** across Django, Alembic, Prisma, EF Core, SQL and golang-migrate. It needed no database, and each project took under 1.5 seconds on a laptop.
+MigrationDoctor v2.6.0 was run over the full public migration histories of six open-source projects: **2,873 migration files** across Django, Alembic, Prisma, EF Core, SQL and golang-migrate. It needed no database, and each project took under 2.5 seconds on a laptop. The database engine was auto-detected for each project. Superset was left on engine-neutral advice, because it supports several engines.
 
 ![Findings per project on six open-source migration histories](docs/proof-benchmark.svg)
 
 | Project | Framework | Migration files | Errors | Warnings |
 | --- | --- | ---: | ---: | ---: |
-| [Saleor](https://github.com/saleor/saleor) | Django | 1,445 | 426 | 238 |
-| [Bitwarden server](https://github.com/bitwarden/server) | EF Core + SQL | 576 | 79 | 368 |
-| [Apache Superset](https://github.com/apache/superset) | Alembic | 328 | 66 | 189 |
+| [Saleor](https://github.com/saleor/saleor) | Django | 1,445 | 426 | 248 |
+| [Bitwarden server](https://github.com/bitwarden/server) | EF Core + SQL | 576 | 79 | 366 |
+| [Apache Superset](https://github.com/apache/superset) | Alembic | 424 | 69 | 186 |
 | [Mattermost](https://github.com/mattermost/mattermost) | golang-migrate | 244 | 24 | 55 |
 | [Documenso](https://github.com/documenso/documenso) | Prisma | 173 | 65 | 277 |
 | [eShop](https://github.com/dotnet/eShop) | EF Core | 11 | 12 | 12 |
@@ -67,7 +67,10 @@ Here are four of those findings, with the real source line from each project:
 
 These totals cover years of history, and most findings were safe when they shipped, because the table was new or small or the team handled the rollout by hand. A finding means the pattern needs a deliberate plan, not that a project shipped a bug. With `since-ref`, your team sees only the findings in its next pull request. Where a finding is intentional, as the Mattermost comment above shows, approve it inline with `migration-doctor-ignore: MD003`.
 
-Running the tool on these histories also exposed its own false positives, which were then fixed. From v2.0.2 to v2.2.0, errors fell from 806 to 672 and warnings from 2,074 to 1,139.
+Running the tool on these histories also exposed its own false positives, which were then fixed. From v2.0.2 to v2.6.0, errors fell from 806 to 675 and warnings from 2,074 to 1,144. The same six projects at the same commits were used throughout. Later versions changed the numbers in three places:
+- **Superset:** it now counts 424 files instead of 328, because v2.5.0 recognises its 96 Alembic merge revisions. They are empty, so they add no findings but let MD013 follow the revision graph.
+- **v2.3.1 coverage fixes:** Django `AddConstraint(UniqueConstraint)` is now read, adding 10 MD011 warnings in Saleor. Alembic `alter_column(new_column_name=…)` is now a rename, turning 3 Superset MD005 warnings into MD004 errors.
+- **Bitwarden:** in v2.6.0, PostgreSQL-aware checks add one finding (an identity column that rewrites a table) and drop three (`varchar` widenings that are metadata-only). [docs/benchmark-diff-v2.6.0.md](docs/benchmark-diff-v2.6.0.md) lists all four.
 
 ---
 

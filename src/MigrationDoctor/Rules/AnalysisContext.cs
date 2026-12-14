@@ -97,6 +97,38 @@ public sealed class AnalysisContext
     }
 
     private readonly Dictionary<(string, string), MigrationGraph> _graphs = new();
+    private readonly Dictionary<(string, string), ILookup<BigInteger, MigrationDocument>> _versions = new();
+    private readonly Dictionary<MigrationDocument, BigInteger?> _versionOf = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary><see cref="MigrationSets.VersionOf"/>, parsed once per document.</summary>
+    public BigInteger? VersionOf(MigrationDocument doc)
+    {
+        if (!_versionOf.TryGetValue(doc, out var version))
+        {
+            _versionOf[doc] = version = MigrationSets.VersionOf(doc);
+        }
+
+        return version;
+    }
+
+    /// <summary>The other migrations in <paramref name="doc"/>'s set that have the same version.</summary>
+    public IEnumerable<MigrationDocument> SameVersion(MigrationDocument doc)
+    {
+        if (VersionOf(doc) is not { } version)
+        {
+            return [];
+        }
+
+        var key = MigrationSets.KeyOf(doc);
+        if (!_versions.TryGetValue(key, out var byVersion))
+        {
+            _versions[key] = byVersion = SetOf(doc)
+                .Where(d => VersionOf(d) is not null)
+                .ToLookup(d => VersionOf(d)!.Value);
+        }
+
+        return byVersion[version].Where(d => d.FilePath != doc.FilePath);
+    }
 
     /// <summary>The dependency graph of <paramref name="doc"/>'s set (Alembic, Django).</summary>
     public MigrationGraph GraphOf(MigrationDocument doc)

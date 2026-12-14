@@ -652,13 +652,12 @@ public sealed class MigrationOrderingRule : IMigrationRule
 
     private IEnumerable<MigrationHazard> Versions(MigrationDocument document, AnalysisContext context)
     {
-        if (MigrationSets.VersionOf(document) is not { } version)
+        if (context.VersionOf(document) is not { } version)
         {
             yield break;
         }
 
-        var set = context.SetOf(document);
-        var duplicates = set.Where(d => d.FilePath != document.FilePath && MigrationSets.VersionOf(d) == version).ToList();
+        var duplicates = context.SameVersion(document).ToList();
         if (duplicates.Count > 0)
         {
             yield return Hazard(
@@ -674,9 +673,9 @@ public sealed class MigrationOrderingRule : IMigrationRule
             yield break;
         }
 
-        var newestMerged = set
+        var newestMerged = context.SetOf(document)
             .Where(d => d.Change is ChangeKind.Unchanged or ChangeKind.Modified or ChangeKind.Renamed)
-            .Select(d => (Doc: d, Version: MigrationSets.VersionOf(d)))
+            .Select(d => (Doc: d, Version: context.VersionOf(d)))
             .Where(t => t.Version is { } v && v > version)
             .OrderByDescending(t => t.Version)
             .Select(t => t.Doc)
