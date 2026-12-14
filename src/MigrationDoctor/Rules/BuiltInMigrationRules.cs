@@ -71,12 +71,14 @@ public sealed class DestructiveTableDropRule : IMigrationRule
 }
 
 /// <summary>
-/// MD003: Adding a NOT NULL column without a default value fails on non-empty tables or acquires full table locks.
+/// MD003: Adding a NOT NULL column without a default value fails on non-empty tables. On a known engine it also
+/// flags additions that rewrite the table (PostgreSQL volatile defaults and identity/stored generated columns)
+/// and states SQL Server's edition dependency.
 /// </summary>
 public sealed class NonNullableAddColumnWithoutDefaultRule : IMigrationRule
 {
     public string Code => "MD003";
-    public string Name => "Non-Nullable Column Without Default";
+    public string Name => "Non-Nullable or Table-Rewriting Column Addition";
 
     public IEnumerable<MigrationHazard> Evaluate(MigrationDocument document, AnalysisContext context)
     {
@@ -90,20 +92,64 @@ public sealed class NonNullableAddColumnWithoutDefaultRule : IMigrationRule
                 continue;
             }
 
+            var target = DestructiveColumnDropRule.FormatTableCol(op.Table, op.Column);
+
+            if (document.Database == DatabaseEngine.PostgreSql && RewritesOnPostgres(op))
+            {
+                var what = op.IsGenerated
+                    ? "an identity, serial or stored generated column"
+                    : $"a column whose default `{op.DefaultExpression}` is {(op.DefaultKind == DefaultKind.Volatile ? "volatile" : "not known to be non-volatile")}";
+                yield return new MigrationHazard(
+                    Code: Code,
+                    Title: $"AddColumn {target} rewrites the table",
+                    Severity: HazardSeverity.Warning,
+                    FilePath: document.RelativePath,
+                    LineNumber: op.LineNumber,
+                    Message: $"On PostgreSQL, adding {what} computes a value for every existing row, so the table is rewritten under an ACCESS EXCLUSIVE lock that blocks reads and writes. Constant and non-volatile defaults such as now() are stored once and don't rewrite.",
+                    ExpandContractFix: op.IsGenerated
+                        ? "Add a plain nullable column, backfill it in batches, then attach the sequence/identity or switch to the generated value in a later migration."
+                        : "Add the column without the default (or with a constant one), set the volatile default with a separate `ALTER COLUMN ... SET DEFAULT` (applies to new rows only), and backfill existing rows in batches.");
+                continue;
+            }
+
             if (op.IsNullable == false && !op.HasDefaultValue)
             {
-                var target = DestructiveColumnDropRule.FormatTableCol(op.Table, op.Column);
+                var online = document.Database == DatabaseEngine.MySql && op.OnlineDdl == OnlineDdl.MySqlOnline;
                 yield return new MigrationHazard(
                     Code: Code,
                     Title: $"Non-nullable AddColumn {target} without default",
-                    Severity: HazardSeverity.Error,
+                    Severity: online ? HazardSeverity.Info : HazardSeverity.Error,
                     FilePath: document.RelativePath,
                     LineNumber: op.LineNumber,
-                    Message: $"Adding non-nullable column {target} with no defaultValue/defaultValueSql will fail immediately if the table already contains rows.",
+                    Message: online
+                        ? $"Adding non-nullable column {target} with no default: MySQL fills existing rows with the type's implicit default (0, '' ...), and the ALGORITHM/LOCK clause keeps the change online. Check that the implicit value is valid for your data."
+                        : $"Adding non-nullable column {target} with no defaultValue/defaultValueSql will fail immediately if the table already contains rows.",
                     ExpandContractFix: "Expand: Add the column with `nullable: true` (or provide a constant `defaultValue`). Migrate: Backfill existing rows in batches. Contract: Enforce NOT NULL in a later migration.");
+                continue;
+            }
+
+            if (document.Database == DatabaseEngine.SqlServer && op.IsNullable == false && op.HasDefaultValue && !op.IsGenerated)
+            {
+                var perRow = op.DefaultKind == DefaultKind.Volatile || (op.DefaultKind == DefaultKind.Unknown && op.DefaultExpression is not null);
+                yield return new MigrationHazard(
+                    Code: Code,
+                    Title: perRow ? $"AddColumn {target} rewrites the table" : $"AddColumn {target}: online only on Enterprise / Azure SQL",
+                    Severity: perRow ? HazardSeverity.Warning : HazardSeverity.Info,
+                    FilePath: document.RelativePath,
+                    LineNumber: op.LineNumber,
+                    Message: perRow
+                        ? $"On SQL Server, a NOT NULL column whose default `{op.DefaultExpression}` is evaluated per row is written into every existing row under a schema-modification lock."
+                        : $"On SQL Server, adding NOT NULL column {target} with a constant default is a metadata-only change on Enterprise edition and Azure SQL. On Standard, Web and Express editions it writes the default into every row and holds a schema-modification lock for the duration.",
+                    ExpandContractFix: "On Standard edition or a large table: add the column as nullable, backfill in batches, then add the default and NOT NULL in a later migration.");
             }
         }
     }
+
+    /// <summary>PostgreSQL 11+ rewrites the table when the added column's value must be computed per row.</summary>
+    internal static bool RewritesOnPostgres(MigrationOperation op)
+        => op.IsGenerated
+           || op.DefaultKind == DefaultKind.Volatile
+           || (op.DefaultKind == DefaultKind.Unknown && op.DefaultExpression is not null);
 }
 
 /// <summary>
@@ -186,17 +232,37 @@ public sealed class LockingAlterColumnRule : IMigrationRule
                     ExpandContractFix: "Check the generated SQL (Django: `python manage.py sqlmigrate <app> <migration>`). If it alters the column type or nullability on a large table, add a new column, backfill in batches, and swap.");
                 continue;
             }
+            // varchar(n) -> varchar(m >= n) / text is metadata-only on PostgreSQL, unless NOT NULL is also being added.
+            var tightens = op.IsNullable == false && op.OldIsNullable != false;
+            if (document.Database == DatabaseEngine.PostgreSql
+                && DefaultExpressions.IsPostgresTextWidening(op.OldColumnType, op.ColumnType)
+                && !tightens)
+            {
+                continue;
+            }
+
             var extra = op.IsNullable == false && !op.HasDefaultValue
                 ? " Tightening to NOT NULL scans the full table and fails if any NULL row remains."
                 : " Changing column type/precision can trigger an exclusive table rewrite lock on large tables.";
 
+            var (severity, note) = (document.Database, op.OnlineDdl) switch
+            {
+                (DatabaseEngine.MySql, OnlineDdl.MySqlOnline) =>
+                    (HazardSeverity.Info, " The ALGORITHM/LOCK clause makes MySQL run the change online, or fail instead of locking if it can't."),
+                (DatabaseEngine.MySql, OnlineDdl.MySqlOffline) =>
+                    (HazardSeverity.Error, " ALGORITHM=COPY or LOCK=SHARED/EXCLUSIVE copies the table and blocks writes for the whole rebuild."),
+                (DatabaseEngine.SqlServer, OnlineDdl.SqlServerOnline) =>
+                    (HazardSeverity.Info, " WITH (ONLINE = ON) keeps the table available while the column is altered (Enterprise edition or Azure SQL)."),
+                _ => (HazardSeverity.Warning, "")
+            };
+
             yield return new MigrationHazard(
                 Code: Code,
                 Title: $"AlterColumn on {target}",
-                Severity: HazardSeverity.Warning,
+                Severity: severity,
                 FilePath: document.RelativePath,
                 LineNumber: op.LineNumber,
-                Message: $"Altering {target} in-place may block concurrent reads/writes.{extra}",
+                Message: $"Altering {target} in-place may block concurrent reads/writes.{extra}{note}",
                 ExpandContractFix: "Verify existing row sizes/nulls first; for large high-traffic tables, prefer adding a new column, backfilling in batches, and swapping.");
         }
     }

@@ -194,9 +194,9 @@ Annotate exact migration lines directly on Pull Request diffs:
 | --- | --- | --- | --- |
 | `MD001` | Destructive Column Drop | Error | Flags `DropColumn` / `RemoveField`, which crashes running pods querying that column during rolling deploys. |
 | `MD002` | Destructive Table Drop | Error | Flags `DropTable` / `DeleteModel`, which destroys data and breaks in-flight requests. |
-| `MD003` | Non-Nullable Column Without Default | Error | Flags adding a `NOT NULL` column with no `defaultValue` / `DEFAULT`. |
+| `MD003` | Non-Nullable or Table-Rewriting Column Addition | Error / Warning / Info | Flags adding a `NOT NULL` column with no `defaultValue` / `DEFAULT`. On PostgreSQL, also warns when the new column rewrites the table: a volatile default (`gen_random_uuid()`, `nextval()`, an unknown function), or an identity, serial or stored generated column. On SQL Server, notes that a `NOT NULL` column with a constant default is online only on Enterprise / Azure SQL. |
 | `MD004` | Unsafe Column or Table Rename | Error | Flags in-place `RenameColumn` / `RenameTable` / `RenameField` that breaks zero-downtime rolling deploys. |
-| `MD005` | Potentially Locking AlterColumn | Warning | Flags `AlterColumn` / `AlterField` operations that may trigger table rewrites or fail on existing NULL rows. |
+| `MD005` | Potentially Locking AlterColumn | Warning | Flags `AlterColumn` / `AlterField` operations that may trigger table rewrites or fail on existing NULL rows. On PostgreSQL, widening `varchar(n)` to a longer `varchar` or `text` is not flagged when the old type is known (EF Core `oldType`, Alembic `existing_type`). MySQL `ALGORITHM=INSTANT` / `ALGORITHM=INPLACE, LOCK=NONE` and SQL Server `WITH (ONLINE = ON)` lower it to info; MySQL `ALGORITHM=COPY` / `LOCK=SHARED\|EXCLUSIVE` raises it to error. |
 | `MD006` | Dangerous Raw SQL | Error / Warning | Flags `DROP TABLE/COLUMN`, `TRUNCATE`, or unfiltered `UPDATE`/`DELETE` without `WHERE`. |
 | `MD007` | Foreign Key Without Supporting Index | Warning | Flags Foreign Keys missing a covering `CreateIndex` on referencing columns. |
 | `MD008` | Irreversible Migration | Info | Flags reversible frameworks whose `Down()` / `downgrade()` method is empty or throws. |
@@ -214,7 +214,7 @@ What each framework's parser detects. Every cell was checked with a probe migrat
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | MD001 Drop column | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | MD002 Drop table | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| MD003 `NOT NULL` without default | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MD003 `NOT NULL` without default, table-rewriting add | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | MD004 Rename column | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | MD005 Alter column | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ ¹ | ✅ | ✅ |
 | MD006 Raw `DELETE` / `TRUNCATE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -231,7 +231,13 @@ What each framework's parser detects. Every cell was checked with a probe migrat
 3. Django `RemoveConstraint` doesn't say what kind of constraint it drops, so the kind is inferred from its name (`uq_`, `_pkey`, `ck_` and so on); check constraints are not flagged.
 4. Prisma, Drizzle, golang-migrate and Goose `.sql` files; DbUp-style scripts have no version, so they are not checked.
 
-Parsing method: EF Core and FluentMigrator are read with the Roslyn C# compiler, so formatting, named arguments and chained calls don't matter. The other frameworks are read with patterns over the source, so a table or column name held in a variable is reported without the name. Only MD009 adjusts to the configured `database` today: it is skipped on MySQL and SQLite and gives PostgreSQL- or SQL Server-specific fixes.
+Parsing method: EF Core and FluentMigrator are read with the Roslyn C# compiler, so formatting, named arguments and chained calls don't matter. The other frameworks are read with patterns over the source, so a table or column name held in a variable is reported without the name. Three rules adjust to the configured or detected `database`; with `auto` and nothing detected, they behave the same on every engine:
+- **MD009** is skipped on MySQL and SQLite, and gives PostgreSQL- or SQL Server-specific fixes.
+- **MD003** reads each column default and classifies it the way PostgreSQL does:
+  - **Constant:** a literal, or a value the framework writes out, such as EF `defaultValue` or Django `default=`.
+  - **Non-volatile:** evaluated once, such as `now()` or `CURRENT_TIMESTAMP`.
+  - **Volatile or unknown:** evaluated per row, such as `gen_random_uuid()`, `nextval()` or `NEWID()`.
+- **MD005** recognises PostgreSQL `varchar` widening and the MySQL and SQL Server online hints.
 
 ---
 

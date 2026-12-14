@@ -79,7 +79,7 @@ public static class SarifReporter
     {
         "MD001" => "Destructive column drop breaks rolling deployments",
         "MD002" => "Destructive table drop destroys data and breaks live queries",
-        "MD003" => "Non-nullable column added without default value",
+        "MD003" => "Non-nullable column added without default, or a column addition that rewrites the table",
         "MD004" => "In-place column or table rename breaks rolling deployments",
         "MD005" => "Potentially locking AlterColumn operation",
         "MD006" => "Dangerous or unfiltered raw SQL in migration",

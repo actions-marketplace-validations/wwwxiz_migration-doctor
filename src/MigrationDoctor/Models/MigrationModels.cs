@@ -111,7 +111,49 @@ public sealed record MigrationOperation(
     bool? IsConcurrent = null,
     string? ConstraintKind = null,
     IReadOnlySet<string>? SuppressedRules = null,
-    bool RequiresPriorState = false);
+    bool RequiresPriorState = false,
+    string? DefaultExpression = null,
+    bool DefaultIsSql = false,
+    bool IsGenerated = false,
+    OnlineDdl OnlineDdl = OnlineDdl.None,
+    string? OldColumnType = null,
+    bool? OldIsNullable = null)
+{
+    /// <summary>
+    /// How the database evaluates the column default: <see cref="DefaultKind.Constant"/> for a value the
+    /// framework writes as a literal, otherwise the volatility of <see cref="DefaultExpression"/> as SQL.
+    /// </summary>
+    public DefaultKind DefaultKind => !HasDefaultValue && DefaultExpression is null
+        ? DefaultKind.None
+        : DefaultExpression is null
+            ? DefaultKind.Unknown
+            : DefaultIsSql ? DefaultExpressions.Classify(DefaultExpression) : DefaultKind.Constant;
+}
+
+/// <summary>PostgreSQL's view of a column default; <see cref="Unknown"/> is treated as volatile.</summary>
+public enum DefaultKind
+{
+    None,
+    Constant,
+    NonVolatile,
+    Volatile,
+    Unknown
+}
+
+/// <summary>An online/offline hint written on an <c>ALTER TABLE</c> statement.</summary>
+public enum OnlineDdl
+{
+    None,
+
+    /// <summary>MySQL <c>ALGORITHM=INSTANT</c>, or <c>ALGORITHM=INPLACE</c> with <c>LOCK=NONE</c>.</summary>
+    MySqlOnline,
+
+    /// <summary>MySQL <c>ALGORITHM=COPY</c>, or <c>LOCK=SHARED</c>/<c>LOCK=EXCLUSIVE</c>.</summary>
+    MySqlOffline,
+
+    /// <summary>SQL Server <c>WITH (ONLINE = ON)</c>.</summary>
+    SqlServerOnline
+}
 
 /// <summary>
 /// Normalized representation of one parsed migration file.

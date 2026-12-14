@@ -187,6 +187,18 @@ An explicit `database` in config or `--database` overrides detection for every f
 - One fixture per bullet, per engine. With `auto` and no detection, the output is identical to v2.5.
 - The six-repo benchmark: every changed finding is listed in the release notes, and each one checked by hand.
 
+**Implementation notes (v2.6.0).**
+- New `MigrationOperation` fields:
+  - `DefaultExpression` and `DefaultIsSql`; a literal default is Constant without classification.
+  - `IsGenerated`.
+  - `OnlineDdl` (`MySqlOnline`, `MySqlOffline`, `SqlServerOnline`).
+  - `OldColumnType` and `OldIsNullable`.
+- Unknown defaults rewrite only when the expression was actually read. A default the parser couldn't read never adds a finding.
+- Django `db_default` counts as SQL only for `Now()`, `RandomUUID()`, `Random()`, `Func` and `RawSQL`. Python values such as `Decimal(0)` or `{}` are constants.
+- A change of EF Core collation keeps MD005, even when the type widens.
+- Engine hints apply only when the engine is configured or detected, so `auto` with no detection matches v2.5.
+
+
 ---
 
 ## Deferred

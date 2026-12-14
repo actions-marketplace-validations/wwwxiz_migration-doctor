@@ -157,7 +157,37 @@ public sealed class FluentMigratorRoslynParser : IMigrationParser
         return null;
     }
 
-    private sealed record ChainCall(string Name, IReadOnlyList<string> StringArgs, int LineNumber);
+    private sealed record ChainCall(string Name, IReadOnlyList<string> StringArgs, int LineNumber, string RawArgs = "");
+
+    /// <summary>
+    /// The column default in a chain segment: <c>WithDefaultValue(x)</c> is a literal; <c>WithDefault(SystemMethods.X)</c>
+    /// is a database function, mapped to its SQL so it can be classified.
+    /// </summary>
+    private static (string? Expression, bool IsSql) DefaultOf(IEnumerable<ChainCall> segment)
+    {
+        foreach (var call in segment)
+        {
+            if (call.Name == "WithDefaultValue")
+            {
+                return (call.RawArgs, false);
+            }
+
+            if (call.Name == "WithDefault")
+            {
+                var method = call.RawArgs.Split('.').Last().Trim();
+                return (method switch
+                {
+                    "NewGuid" => "newid()",
+                    "NewSequentialId" => "newsequentialid()",
+                    "CurrentDateTime" or "CurrentUTCDateTime" or "CurrentDateTimeOffset" or "CurrentUTCDateTimeOffset" => "now()",
+                    "CurrentUser" => "current_user",
+                    _ => $"{method}()"
+                }, true);
+            }
+        }
+
+        return (null, false);
+    }
 
     private static bool UnwindChain(ExpressionSyntax expr, out string rootIdentifier)
     {
@@ -181,7 +211,7 @@ public sealed class FluentMigratorRoslynParser : IMigrationParser
                     .Select(s => s!)
                     .ToList();
 
-                reversed.Add(new ChainCall(ma.Name.Identifier.Text, args, EfCoreRoslynParser.GetOneBasedLine(inv)));
+                reversed.Add(new ChainCall(ma.Name.Identifier.Text, args, EfCoreRoslynParser.GetOneBasedLine(inv), inv.ArgumentList.Arguments.ToString()));
                 current = ma.Expression;
             }
             else if (current is MemberAccessExpressionSyntax propAccess)
@@ -307,6 +337,7 @@ public sealed class FluentMigratorRoslynParser : IMigrationParser
                         ? false
                         : chain.Any(c => c.Name == "Nullable") ? true : (bool?)null;
                     var hasDefault = chain.Any(c => c.Name is "WithDefaultValue" or "WithDefault");
+                    var (defaultExpr, defaultIsSql) = DefaultOf(chain);
 
                     operations.Add(new MigrationOperation(
                         Kind: OperationKind.AlterColumn,
@@ -315,7 +346,9 @@ public sealed class FluentMigratorRoslynParser : IMigrationParser
                         Column: first.StringArgs[0],
                         IsNullable: isNullable,
                         HasDefaultValue: hasDefault,
-                        SuppressedRules: suppressed));
+                        SuppressedRules: suppressed,
+                        DefaultExpression: defaultExpr,
+                        DefaultIsSql: defaultIsSql));
                 }
                 else if (first.Name == "Table")
                 {
@@ -468,13 +501,20 @@ public sealed class FluentMigratorRoslynParser : IMigrationParser
             var colName = call.StringArgs[0];
             bool? isNullable = call.Name == "AddColumn" ? false : null;
             var hasDefault = false;
+            var isIdentity = false;
+            var end = i + 1;
 
-            for (var j = i + 1; j < chain.Count; j++)
+            for (var j = i + 1; j < chain.Count; j++, end++)
             {
                 var next = chain[j];
                 if (next.Name is "AddColumn" or "AlterColumn")
                 {
                     break;
+                }
+
+                if (next.Name == "Identity")
+                {
+                    isIdentity = true;
                 }
 
                 if (next.Name == "NotNullable")
@@ -491,6 +531,7 @@ public sealed class FluentMigratorRoslynParser : IMigrationParser
                 }
             }
 
+            var (defaultExpr, defaultIsSql) = DefaultOf(chain.Skip(i + 1).Take(end - i - 1));
             operations.Add(new MigrationOperation(
                 Kind: call.Name == "AddColumn" ? OperationKind.AddColumn : OperationKind.AlterColumn,
                 LineNumber: call.LineNumber,
@@ -498,7 +539,10 @@ public sealed class FluentMigratorRoslynParser : IMigrationParser
                 Column: colName,
                 IsNullable: isNullable,
                 HasDefaultValue: hasDefault,
-                SuppressedRules: suppressed));
+                SuppressedRules: suppressed,
+                DefaultExpression: defaultExpr,
+                DefaultIsSql: defaultIsSql,
+                IsGenerated: isIdentity));
         }
     }
 

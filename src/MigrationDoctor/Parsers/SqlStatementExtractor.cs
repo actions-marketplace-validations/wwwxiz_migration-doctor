@@ -116,7 +116,12 @@ internal static partial class SqlStatementExtractor
                 ParseSingleStatement(clause, lineNumber + lineOffset, suppressed, clauseOps, embeddedInCode);
             }
 
-            operations.AddRange(MergeAlterColumnClauses(clauseOps));
+            // `ALGORITHM=INSTANT` / `LOCK=NONE` are clauses of their own but apply to the whole statement.
+            var hint = OnlineHintOf(sql);
+            operations.AddRange(MergeAlterColumnClauses(clauseOps)
+                .Select(op => hint != OnlineDdl.None && op.Kind is OperationKind.AddColumn or OperationKind.AlterColumn
+                    ? op with { OnlineDdl = hint }
+                    : op));
             return;
         }
 
@@ -288,7 +293,11 @@ internal static partial class SqlStatementExtractor
                     Column: CleanIdentifier(addColMatch.Groups["col"].Value),
                     IsNullable: !isNotNull,
                     HasDefaultValue: hasDefault,
-                    SuppressedRules: suppressed));
+                    SuppressedRules: suppressed,
+                    DefaultExpression: ExtractDefaultExpression(rest),
+                    DefaultIsSql: true,
+                    IsGenerated: GeneratedColumnRegex().IsMatch(rest),
+                    OnlineDdl: OnlineHintOf(sql)));
                 return;
             }
         }
@@ -309,7 +318,8 @@ internal static partial class SqlStatementExtractor
                 Table: CleanIdentifier(alterColMatch.Groups["table"].Value),
                 Column: CleanIdentifier(alterColMatch.Groups["col"].Value),
                 IsNullable: isNullable,
-                SuppressedRules: suppressed));
+                SuppressedRules: suppressed,
+                OnlineDdl: OnlineHintOf(sql)));
             return;
         }
 
@@ -494,6 +504,102 @@ internal static partial class SqlStatementExtractor
     /// (<c>SET DEFAULT 0, SET DATA TYPE ...</c>). Report the column once, at its first clause, and keep a
     /// NOT NULL tightening from any of its clauses.
     /// </summary>
+    [GeneratedRegex(@"\bGENERATED\s+(?:ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY\b|\bGENERATED\s+ALWAYS\s+AS\s*\([\s\S]*\)\s*STORED\b|^\s*(?:SMALL|BIG)?SERIAL\b|^\s*SERIAL[248]\b", RegexOptions.IgnoreCase)]
+    private static partial Regex GeneratedColumnRegex();
+
+    [GeneratedRegex(@"\bALGORITHM\s*=?\s*(?<alg>INSTANT|INPLACE|COPY|DEFAULT)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex AlgorithmRegex();
+
+    [GeneratedRegex(@"\bLOCK\s*=?\s*(?<lock>NONE|SHARED|EXCLUSIVE|DEFAULT)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex LockRegex();
+
+    [GeneratedRegex(@"\bONLINE\s*=\s*ON\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SqlServerOnlineRegex();
+
+    /// <summary>The online/offline hint written on an <c>ALTER TABLE</c> statement.</summary>
+    internal static OnlineDdl OnlineHintOf(string sql)
+    {
+        if (!Regex.IsMatch(sql, @"^\s*ALTER\s+TABLE\b", RegexOptions.IgnoreCase))
+        {
+            return OnlineDdl.None;
+        }
+
+        var code = Regex.Replace(sql, @"'(?:[^']|'')*'", "''");
+        var alg = AlgorithmRegex().Match(code) is { Success: true } a ? a.Groups["alg"].Value.ToUpperInvariant() : null;
+        var lck = LockRegex().Match(code) is { Success: true } l ? l.Groups["lock"].Value.ToUpperInvariant() : null;
+
+        if (alg == "COPY" || lck is "SHARED" or "EXCLUSIVE")
+        {
+            return OnlineDdl.MySqlOffline;
+        }
+
+        if (alg == "INSTANT" || (alg == "INPLACE" && lck == "NONE"))
+        {
+            return OnlineDdl.MySqlOnline;
+        }
+
+        return SqlServerOnlineRegex().IsMatch(code) ? OnlineDdl.SqlServerOnline : OnlineDdl.None;
+    }
+
+    /// <summary>
+    /// The expression after <c>DEFAULT</c> in a column definition, up to the next constraint keyword or a
+    /// top-level comma, e.g. <c>now()</c> in <c>timestamptz NOT NULL DEFAULT now() CHECK (...)</c>.
+    /// </summary>
+    internal static string? ExtractDefaultExpression(string columnDefinition)
+    {
+        var code = columnDefinition;
+        var start = Regex.Match(code, @"\bDEFAULT\b\s*", RegexOptions.IgnoreCase);
+        if (!start.Success)
+        {
+            return null;
+        }
+
+        var depth = 0;
+        var inQuote = false;
+        var i = start.Index + start.Length;
+        var from = i;
+        for (; i < code.Length; i++)
+        {
+            var c = code[i];
+            if (c == '\'')
+            {
+                inQuote = !inQuote;
+                continue;
+            }
+
+            if (inQuote)
+            {
+                continue;
+            }
+
+            if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                if (depth == 0)
+                {
+                    break;
+                }
+
+                depth--;
+            }
+            else if (depth == 0 && (c == ',' || c == ';'))
+            {
+                break;
+            }
+            else if (depth == 0 && char.IsWhiteSpace(c)
+                     && Regex.IsMatch(code[i..], @"^\s+(?:NOT\s+NULL|NULL|CONSTRAINT|CHECK|REFERENCES|PRIMARY|UNIQUE|COLLATE|GENERATED|ON\s+UPDATE|COMMENT|AFTER|FIRST|ALGORITHM|LOCK|WITH)\b", RegexOptions.IgnoreCase))
+            {
+                break;
+            }
+        }
+
+        var expr = code[from..i].Trim();
+        return expr.Length == 0 ? null : expr;
+    }
+
     private static IEnumerable<MigrationOperation> MergeAlterColumnClauses(List<MigrationOperation> clauseOps)
     {
         var firstAlterByColumn = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);

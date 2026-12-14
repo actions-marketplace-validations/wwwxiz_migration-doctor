@@ -5,6 +5,21 @@ All notable changes to **MigrationDoctor** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Default-expression model: every parser now keeps the column default it finds (`DefaultExpression`) and how the database evaluates it (`DefaultKind`: Constant, NonVolatile, Volatile, Unknown, following PostgreSQL's volatility categories). Literal defaults (EF `defaultValue`, FluentMigrator `WithDefaultValue`, Django `default=`, Knex `defaultTo(0)`) are constants; SQL defaults (EF `defaultValueSql`, `WithDefault(SystemMethods.*)`, Alembic `server_default=sa.text(...)`/`sa.func.*`, Django `db_default=`, `knex.fn.now()`/`knex.raw(...)`, TypeORM `default`, SQL `DEFAULT ...`) are classified.
+- Identity, serial and stored generated columns are recognised in SQL, EF Core (Npgsql/SQL Server identity annotations, stored `computedColumnSql`), FluentMigrator `.Identity()`, Alembic `sa.Identity()`/`sa.Computed()`, Django `AutoField`/stored `GeneratedField` and TypeORM `isGenerated`.
+- **MD003 on PostgreSQL:** adding a column with a volatile or unknown default, or an identity/serial/stored generated column, is a warning: it rewrites the table under an ACCESS EXCLUSIVE lock.
+- **MD003 on SQL Server:** a `NOT NULL` column with a constant default is reported as info stating it is online only on Enterprise edition / Azure SQL; a per-row default such as `NEWID()` is a warning.
+- **MD003 / MD005 on MySQL:** `ALGORITHM=INSTANT` or `ALGORITHM=INPLACE, LOCK=NONE` lowers them to info; `ALGORITHM=COPY` or `LOCK=SHARED|EXCLUSIVE` raises MD005 to error.
+- **MD005 on SQL Server:** `ALTER COLUMN ... WITH (ONLINE = ON)` lowers it to info.
+- **MD005 on PostgreSQL:** widening `varchar(n)` to a longer `varchar` or `text` is not flagged when the old type is known (EF Core `oldType`, Alembic `existing_type`) and the collation and nullability don't tighten.
+
+### Changed
+- MD003's display name is now "Non-Nullable or Table-Rewriting Column Addition" (was "Non-Nullable Column Without Default"), and its SARIF short description changed to match. The rule code `MD003` is unchanged, so suppressions, `rules` settings and SARIF `ruleId` matching keep working; only tools that match on the rule's name or description text are affected.
+- With `database: auto` and no detected engine, findings are identical to 2.5.0. On the six-project benchmark the only changes are 4 Bitwarden PostgreSQL findings (1 added, 3 removed), listed in `docs/benchmark-diff-v2.6.0.md`.
+
 ## [2.5.0] - 2026-12-14
 
 ### Added

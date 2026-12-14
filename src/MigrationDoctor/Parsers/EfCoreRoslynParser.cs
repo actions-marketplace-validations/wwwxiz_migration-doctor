@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using System.Text.RegularExpressions;
 using MigrationDoctor.Models;
 using OperationKind = MigrationDoctor.Models.OperationKind;
 
@@ -170,6 +171,7 @@ public sealed class EfCoreRoslynParser : IMigrationParser
                     var hasDefault = HasNonNullArg(args, "defaultValue")
                                      || HasNonNullArg(args, "defaultValueSql")
                                      || HasNonNullArg(args, "computedColumnSql");
+                    var (defaultExpr, defaultIsSql) = DefaultOf(args);
 
                     operations.Add(new MigrationOperation(
                         Kind: OperationKind.AddColumn,
@@ -179,7 +181,11 @@ public sealed class EfCoreRoslynParser : IMigrationParser
                         IsNullable: isNullable,
                         HasDefaultValue: hasDefault,
                         ColumnType: GetStringArg(args, "type") ?? GetGenericTypeArg(memberAccess.Name),
-                        SuppressedRules: suppressed));
+                        SuppressedRules: suppressed,
+                        DefaultExpression: defaultExpr,
+                        DefaultIsSql: defaultIsSql,
+                        IsGenerated: (HasNonNullArg(args, "computedColumnSql") && GetBoolArg(args, "stored") == true)
+                                     || HasIdentityAnnotation(invocation)));
                     break;
                 }
 
@@ -187,6 +193,7 @@ public sealed class EfCoreRoslynParser : IMigrationParser
                 {
                     var isNullable = GetBoolArg(args, "nullable");
                     var hasDefault = HasNonNullArg(args, "defaultValue") || HasNonNullArg(args, "defaultValueSql");
+                    var (defaultExpr, defaultIsSql) = DefaultOf(args);
 
                     operations.Add(new MigrationOperation(
                         Kind: OperationKind.AlterColumn,
@@ -196,7 +203,12 @@ public sealed class EfCoreRoslynParser : IMigrationParser
                         IsNullable: isNullable,
                         HasDefaultValue: hasDefault,
                         ColumnType: GetStringArg(args, "type") ?? GetGenericTypeArg(memberAccess.Name),
-                        SuppressedRules: suppressed));
+                        SuppressedRules: suppressed,
+                        DefaultExpression: defaultExpr,
+                        DefaultIsSql: defaultIsSql,
+                        // A collation change rewrites indexes, so only a same-collation type change can be a pure widening.
+                        OldColumnType: GetStringArg(args, "collation") == GetStringArg(args, "oldCollation") ? GetStringArg(args, "oldType") : null,
+                        OldIsNullable: GetBoolArg(args, "oldNullable")));
                     break;
                 }
 
@@ -514,6 +526,44 @@ public sealed class EfCoreRoslynParser : IMigrationParser
                 && value.Expression.IsKind(SyntaxKind.TrueLiteralExpression))
             {
                 return true;
+            }
+
+            current = chained;
+        }
+
+        return false;
+    }
+
+    /// <summary><c>defaultValueSql</c> is SQL the database evaluates; <c>defaultValue</c> is a literal EF writes out.</summary>
+    private static (string? Expression, bool IsSql) DefaultOf(SeparatedSyntaxList<ArgumentSyntax> args)
+    {
+        if (HasNonNullArg(args, "defaultValueSql"))
+        {
+            return (GetStringArg(args, "defaultValueSql"), true);
+        }
+
+        return HasNonNullArg(args, "defaultValue") ? (FindArg(args, "defaultValue")!.Expression.ToString(), false) : (null, false);
+    }
+
+    /// <summary>
+    /// An identity or serial column, e.g. <c>.Annotation("Npgsql:ValueGenerationStrategy",
+    /// NpgsqlValueGenerationStrategy.IdentityByDefaultColumn)</c> or <c>.Annotation("SqlServer:Identity", "1, 1")</c>.
+    /// </summary>
+    private static bool HasIdentityAnnotation(InvocationExpressionSyntax call)
+    {
+        SyntaxNode current = call;
+        while (current.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax chained } member)
+        {
+            if (GetSimpleMethodName(member.Name) == "Annotation"
+                && chained.ArgumentList.Arguments is [var key, var value, ..]
+                && key.Expression is LiteralExpressionSyntax { Token.ValueText: var name })
+            {
+                if (name == "SqlServer:Identity"
+                    || (name is "Npgsql:ValueGenerationStrategy" or "MySql:ValueGenerationStrategy"
+                        && Regex.IsMatch(value.Expression.ToString(), @"Identity|Serial")))
+                {
+                    return true;
+                }
             }
 
             current = chained;
