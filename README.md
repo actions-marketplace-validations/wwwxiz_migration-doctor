@@ -207,7 +207,7 @@ Annotate exact migration lines directly on Pull Request diffs:
 | `MD010` | Destructive Constraint Drop | Error | Flags dropping Primary Keys or Unique/integrity constraints in-place. |
 | `MD011` | Unique Constraint on Existing Table | Warning | Flags adding unvalidated `UNIQUE` constraints/indexes on existing tables without prior deduplication. |
 | `MD012` | Mixed Schema DDL & Data Backfill | Warning | Flags combining `ALTER TABLE` schema DDL with data backfill DML (`INSERT`/`UPDATE`/`DELETE`) in one transactional migration. |
-| `MD013` | Migration Ordering Conflict | Error / Warning | Flags unmerged Alembic or Django branches (several heads; merge and squashed migrations are understood), and two migrations with the same version. With `--since-ref`, also warns when a new migration's version sorts before migrations already on the base branch. |
+| `MD013` | Migration Ordering Conflict | Error / Warning | Flags unmerged Alembic or Django branches (several heads; merge and squashed migrations are understood), and two migrations with the same version in frameworks that record migrations by version number (golang-migrate, Goose, FluentMigrator, Drizzle). With `--since-ref`, also warns when a new migration's version sorts before migrations already on the base branch. |
 
 ### Capability Matrix
 

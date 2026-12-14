@@ -657,7 +657,9 @@ public sealed class MigrationOrderingRule : IMigrationRule
             yield break;
         }
 
-        var duplicates = context.SameVersion(document).ToList();
+        var duplicates = MigrationSets.KeysByVersion(MigrationSets.FamilyOf(document.Framework))
+            ? context.SameVersion(document).ToList()
+            : [];
         if (duplicates.Count > 0)
         {
             yield return Hazard(

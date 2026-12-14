@@ -326,12 +326,35 @@ public sealed class CrossFileContextTests
     public void DuplicateVersion_IsAnError_OnBothFiles()
     {
         var hazards = Analyze(
-            Ef("/repo/Migrations/20240101120000_AddA.cs", "migrationBuilder.Sql(\"SELECT 1\");"),
-            Ef("/repo/Migrations/20240101120000_AddB.cs", "migrationBuilder.Sql(\"SELECT 2\");"));
+            Sql("/repo/db/migrations/000002_add_a.up.sql", "ALTER TABLE t ADD COLUMN a int;"),
+            Sql("/repo/db/migrations/000002_add_b.up.sql", "ALTER TABLE t ADD COLUMN b int;"));
 
         var md013 = hazards.Where(h => h.Code == "MD013").ToList();
         Assert.Equal(2, md013.Count);
-        Assert.All(md013, h => Assert.Equal("Duplicate migration version 20240101120000", h.Title));
+        Assert.All(md013, h => Assert.Equal("Duplicate migration version 2", h.Title));
+    }
+
+    [Fact]
+    public void SharedTimestamp_IsNotADuplicate_WhereTheFullNameIsTheKey()
+    {
+        // EF Core, Knex, TypeORM and Prisma record the whole migration name.
+        var ef = Analyze(
+            Ef("/repo/Migrations/20240101120000_AddA.cs", "migrationBuilder.Sql(\"SELECT 1\");"),
+            Ef("/repo/Migrations/20240101120000_AddB.cs", "migrationBuilder.Sql(\"SELECT 2\");"));
+        var knex = Analyze(
+            new TypeScriptMigrationParser().Parse("/repo", "/repo/migrations/20211103A-set-unique.js", "exports.up = function (knex) { return knex.raw('SELECT 1'); };\nexports.down = function (knex) { return knex.raw('SELECT 1'); };")!,
+            new TypeScriptMigrationParser().Parse("/repo", "/repo/migrations/20211103B-update.js", "exports.up = function (knex) { return knex.raw('SELECT 2'); };\nexports.down = function (knex) { return knex.raw('SELECT 1'); };")!);
+
+        Assert.DoesNotContain(ef, h => h.Code == "MD013");
+        Assert.DoesNotContain(knex, h => h.Code == "MD013");
+    }
+
+    [Fact]
+    public void DatedPrefixes_AreReadAsOneVersion()
+    {
+        var a = Sql("/repo/m/2022-03-14-12-33-delete.sql", "ALTER TABLE t ADD COLUMN a int;");
+        Assert.Equal(System.Numerics.BigInteger.Parse("202203141233"), MigrationSets.VersionOf(a));
+        Assert.Equal(System.Numerics.BigInteger.Parse("2"), MigrationSets.VersionOf(Sql("/repo/m/000002_add.up.sql", "ALTER TABLE t ADD COLUMN a int;")));
     }
 
     [Fact]
@@ -410,11 +433,12 @@ public sealed class CrossFileContextTests
     {
         var docs = new[]
         {
-            Ef("/repo/Migrations/20240101120000_AddA.cs", "migrationBuilder.Sql(\"SELECT 1\");"),
-            Ef("/repo/Migrations/20240101120000_AddB.cs", "migrationBuilder.Sql(\"SELECT 2\");")
+            Sql("/repo/db/migrations/000002_add_a.up.sql", "ALTER TABLE t ADD COLUMN a int;"),
+            Sql("/repo/db/migrations/000002_add_b.up.sql", "ALTER TABLE t ADD COLUMN b int;")
         };
 
         var report = _engine.Analyze("/repo", docs, ConfigLoader.Parse("""{ "rules": { "MD013": "warning" } }""", "cfg.json"));
+        Assert.Equal(2, report.Hazards.Count(h => h.Code == "MD013"));
         Assert.All(report.Hazards.Where(h => h.Code == "MD013"), h => Assert.Equal(HazardSeverity.Warning, h.Severity));
         Assert.DoesNotContain(_engine.Analyze("/repo", docs, ConfigLoader.Parse("""{ "rules": { "MD013": "off" } }""", "cfg.json")).Hazards, h => h.Code == "MD013");
     }

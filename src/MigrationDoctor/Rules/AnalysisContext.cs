@@ -29,14 +29,21 @@ public static partial class MigrationSets
 
     public static (string Family, string Root) KeyOf(MigrationDocument doc) => (FamilyOf(doc.Framework), RootOf(doc.FilePath));
 
-    /// <summary>Frameworks that order migrations by a version number, where a duplicate or older version is a problem.</summary>
+    /// <summary>Frameworks that order migrations by a version or timestamp, where an older new migration is a problem.</summary>
     public static bool IsVersioned(string family) => family is
         "EF Core" or "FluentMigrator" or "Knex" or "TypeORM" or "Goose" or "golang-migrate" or "Prisma" or "Drizzle";
+
+    /// <summary>
+    /// Frameworks that record a migration by its version number, so two files with one version conflict.
+    /// EF Core, Knex, TypeORM and Prisma record the full name, so a shared timestamp prefix is allowed.
+    /// </summary>
+    public static bool KeysByVersion(string family) => family is "FluentMigrator" or "Goose" or "golang-migrate" or "Drizzle";
 
     /// <summary>Frameworks whose migrations form a dependency graph, where two heads mean an unmerged branch.</summary>
     public static bool IsGraph(string family) => family is "Alembic" or "Django";
 
-    [GeneratedRegex(@"^(?<v>\d+)")]
+    // Digit groups joined by - or . are one version: 2022-03-14-12-33-name, 1.2.3_name.
+    [GeneratedRegex(@"^(?<v>\d+(?:[-.]\d+)*)")]
     private static partial Regex LeadingDigitsRegex();
 
     [GeneratedRegex(@"(?<v>\d{13})$")]
@@ -56,7 +63,7 @@ public static partial class MigrationSets
         var name = Path.GetFileName(doc.FilePath).Equals("migration.sql", StringComparison.OrdinalIgnoreCase)
             ? Path.GetFileName(Path.GetDirectoryName(doc.FilePath)) ?? ""
             : Path.GetFileName(doc.FilePath);
-        if (LeadingDigitsRegex().Match(name) is { Success: true } lead && BigInteger.TryParse(lead.Groups["v"].Value, out var v))
+        if (LeadingDigitsRegex().Match(name) is { Success: true } lead && BigInteger.TryParse(lead.Groups["v"].Value.Replace("-", "").Replace(".", ""), out var v))
         {
             return v;
         }

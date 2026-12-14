@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MD005 on PostgreSQL:** widening `varchar(n)` to a longer `varchar` or `text` is not flagged when the old type is known (EF Core `oldType`, Alembic `existing_type`) and the collation and nullability don't tighten.
 
 ### Fixed
+- TypeScript/JavaScript (and Go) migrations: an apostrophe or brace inside a `//` or `/* */` comment could hide the end of `up()`, so operations in `down()` were reported as if they ran on upgrade. Found on Directus, where 19 such findings came from `down()`.
+- MD013 no longer reports "duplicate version" for EF Core, Knex, TypeORM or Prisma, which record each migration by its full name, so two files sharing a timestamp prefix (Directus `20211103A-…` / `20211103B-…`) don't conflict. The check stays for golang-migrate, Goose, FluentMigrator and Drizzle.
+- Dated version prefixes such as `2022-03-14-12-33-name` are read as one version (202203141233) instead of the year alone.
 - MD013's duplicate-version check parsed every sibling's version for every migration (O(n²)), adding about 0.4 s to a 576-file scan; versions are now parsed once per set.
 
 ### Changed

@@ -586,6 +586,21 @@ public sealed partial class TypeScriptMigrationParser : IMigrationParser
                 continue;
             }
 
+            // Comments (JS/TS and Go) can hold apostrophes and braces ("doesn't", "{ ... }") that aren't code.
+            if (ch == '/' && i + 1 < text.Length && text[i + 1] == '/')
+            {
+                var eol = text.IndexOf('\n', i);
+                i = eol < 0 ? text.Length : eol;
+                continue;
+            }
+
+            if (ch == '/' && i + 1 < text.Length && text[i + 1] == '*')
+            {
+                var end = text.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? text.Length : end + 1;
+                continue;
+            }
+
             if (ch is '\'' or '"' or '`')
             {
                 quote = ch;
